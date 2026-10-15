@@ -157,6 +157,7 @@ app.use("/api/channels", require("./routes/channels")(appState));
 app.use("/api/refresh", require("./routes/refresh")(appState));
 app.use("/api/status", require("./routes/status")(appState));
 app.use("/api/settings", require("./routes/settings")(appState));
+app.use("/api/frame", require("./routes/frame")());
 
 // Backup — download tube.json
 app.get("/api/backup", (req, res) => {

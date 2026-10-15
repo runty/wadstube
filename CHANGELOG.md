@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add an optional **Play on frame** video action that sends the video to the
+  Lenovo Smart Frame over MQTT. It appears only when `FRAME_MQTT_URL` is set.
+
 - Close the group's three-dot menu when opening Manage channels, and return
   focus to the menu button when the manager closes.
 

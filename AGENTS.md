@@ -100,6 +100,9 @@ cd client && npm run dev
 - `api` refresh is one general unit per channel under the June 2026 model.
 - Refresh summaries distinguish requested/effective mode, fallback channel
   count, and RSS network-attempt count.
+- `FRAME_MQTT_URL`, `FRAME_MQTT_USER`, `FRAME_MQTT_PASSWORD`, `FRAME_MQTT_TOPIC` —
+  optional Smart Frame action (`server/lib/frame.js`, `routes/frame.js`); one QoS 1
+  publish per click, no MQTT dependency.
 - `DATA_DIR`, `PORT`, and `TZ` retain their existing meanings.
 
 ## Constraints

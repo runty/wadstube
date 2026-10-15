@@ -1,8 +1,20 @@
 <script>
   import { setVideoState, acknowledgeReturnVideos, toast, error } from "../stores/feed.js";
   import { shareVideo } from "./share.js";
+  import { frameEnabled, checkFrame, playOnFrame } from "../stores/frame.js";
   export let video;
   const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
+  checkFrame();
+
+  let sendingToFrame = false;
+  async function sendToFrame() {
+    sendingToFrame = true;
+    try {
+      await playOnFrame(video.video_id);
+      toast.set({ message: "Playing on the frame", type: "success" });
+    } catch (err) { error.set(err.message); }
+    finally { sendingToFrame = false; }
+  }
 
   async function shareLink() {
     try { await shareVideo(video); }
@@ -69,6 +81,7 @@
       <button on:click={() => update({ hidden: !video.hidden }, video.hidden ? "Restored video" : "Hidden")}>{video.hidden ? "Restore" : "Hide"}</button>
       <button on:click={copyLink}>Copy link</button>
       {#if canShare}<button on:click={shareLink}>Share</button>{/if}
+      {#if $frameEnabled}<button on:click={sendToFrame} disabled={sendingToFrame}>📺 Play on frame</button>{/if}
       {#if video.highlight_reason}<button class="ack" on:click={acknowledgeReturn}>Acknowledge return</button>{/if}
     </div>
   </div>
