@@ -2,6 +2,7 @@
   import { setVideoState, acknowledgeReturnVideos, toast, error } from "../stores/feed.js";
   import { shareVideo } from "./share.js";
   import { frameEnabled, checkFrame, playOnFrame } from "../stores/frame.js";
+  import Icon from "./Icon.svelte";
   export let video;
   const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
   checkFrame();
@@ -73,26 +74,33 @@
       <a class="card-channel" href={`https://www.youtube.com/channel/${video.channel_id}`} target="_blank" rel="noopener">{video.channel}</a>
     </div>
     <div class="card-meta"><time datetime={video.published}>{formatDate(video.published)}</time></div>
+    <!-- Icon-only actions: the label is the accessible name and the hover/focus tooltip. -->
     <div class="actions" aria-label={`Actions for ${video.title}`}>
       <button on:click={() => update({ watched: !video.watched }, video.watched ? "Marked unread" : "Marked watched")}
-        aria-pressed={video.watched}>{video.watched ? "Unread" : "Watched"}</button>
+        aria-pressed={video.watched} aria-label={video.watched ? "Unread" : "Watched"} data-tip={video.watched ? "Mark unread" : "Mark watched"}>
+        <Icon name={video.watched ? "unread" : "watched"} /></button>
       <button class:active={video.starred} on:click={() => update({ starred: !video.starred }, video.starred ? "Removed star" : "Starred")}
-        aria-pressed={video.starred}>{video.starred ? "★ Starred" : "☆ Star"}</button>
-      <button on:click={() => update({ hidden: !video.hidden }, video.hidden ? "Restored video" : "Hidden")}>{video.hidden ? "Restore" : "Hide"}</button>
-      <button on:click={copyLink}>Copy link</button>
-      {#if canShare}<button on:click={shareLink}>Share</button>{/if}
-      {#if $frameEnabled}<button on:click={sendToFrame} disabled={sendingToFrame}>📺 Play on frame</button>{/if}
-      {#if video.highlight_reason}<button class="ack" on:click={acknowledgeReturn}>Acknowledge return</button>{/if}
+        aria-pressed={video.starred} aria-label={video.starred ? "Starred" : "Star"} data-tip={video.starred ? "Remove star" : "Star"}>
+        <Icon name="star" filled={video.starred} /></button>
+      <button on:click={() => update({ hidden: !video.hidden }, video.hidden ? "Restored video" : "Hidden")}
+        aria-label={video.hidden ? "Restore" : "Hide"} data-tip={video.hidden ? "Restore" : "Hide"}>
+        <Icon name={video.hidden ? "restore" : "hide"} /></button>
+      <button on:click={copyLink} aria-label="Copy link" data-tip="Copy link"><Icon name="link" /></button>
+      {#if canShare}<button on:click={shareLink} aria-label="Share" data-tip="Share"><Icon name="share" /></button>{/if}
+      {#if $frameEnabled}<button on:click={sendToFrame} disabled={sendingToFrame} aria-label="Play on frame" data-tip="Play on frame"><Icon name="frame" /></button>{/if}
+      {#if video.highlight_reason}<button class="ack" on:click={acknowledgeReturn} aria-label="Acknowledge return" data-tip="Acknowledge return"><Icon name="acknowledge" /></button>{/if}
     </div>
   </div>
 </article>
 
 <style>
-  .card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; box-shadow: var(--shadow); transition: transform .15s, border-color .15s; }
+  /* The thumbnail clips its own corners so action tooltips can extend past the card. */
+  .card { position: relative; background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow); transition: transform .15s, border-color .15s; }
+  .card:hover, .card:focus-within { z-index: 2; }
   .card:hover { transform: translateY(-2px); border-color: var(--border-strong); }
   .card.watched .thumb img { opacity: .68; }
   .card.returning { border: 3px solid var(--danger); box-shadow: 0 0 0 2px rgb(var(--danger-rgb) / .28), var(--shadow); }
-  .thumb { display: block; position: relative; }
+  .thumb { display: block; position: relative; overflow: hidden; border-radius: 7px 7px 0 0; }
   .thumb img { width: 100%; aspect-ratio: 16/9; object-fit: cover; display: block; }
   .return-badge { position: absolute; left: 8px; bottom: 8px; max-width: calc(100% - 16px); background: var(--accent); color: var(--ink); border-radius: 5px; padding: 3px 7px; font-size: .72rem; font-weight: 800; }
   .card-body { padding: 10px 12px; }
@@ -104,17 +112,25 @@
   .card-channel { color: var(--accent-text); font-size: .88rem; font-weight: 700; text-decoration: none; font-family: var(--wads-display-font); }
   .card-meta { font-size: .78rem; color: var(--text-muted); }
   .actions { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 8px; }
-  .actions button { background: var(--button); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 7px; font-size: .72rem; cursor: pointer; }
+  .actions button { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 30px; padding: 0; background: var(--button); color: var(--text); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
+  .actions button:hover { color: var(--accent-text); border-color: var(--border-strong); }
+  .actions button:disabled { opacity: .55; cursor: progress; }
   .actions button.active { color: var(--accent-text); border-color: var(--accent-text); }
   .actions button.ack { color: var(--accent-text); border-color: var(--accent-text); }
+  .actions button[data-tip]:hover::after, .actions button[data-tip]:focus-visible::after {
+    content: attr(data-tip); position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+    white-space: nowrap; padding: 3px 7px; border-radius: 5px; background: var(--heading); color: var(--card-bg);
+    font-size: .74rem; font-weight: 600; line-height: 1.3; box-shadow: var(--shadow); pointer-events: none; z-index: 3;
+  }
   :global(.grid.compact) .card-body { padding: 8px; }
   :global(.grid.compact) .card-desc { display: none; }
-  :global(.grid.compact) .actions button { padding: 3px 5px; font-size: .66rem; }
+  :global(.grid.compact) .actions button { width: 28px; height: 26px; }
   :global(.grid.list) .card { display: grid; grid-template-columns: minmax(180px, 260px) 1fr; }
+  :global(.grid.list) .thumb { border-radius: 7px 0 0 7px; }
   :global(.grid.list) .thumb img { height: 100%; }
   :global(.grid.list) .card-desc { -webkit-line-clamp: 1; }
   @media (max-width: 560px) { :global(.grid.list) .card { grid-template-columns: 130px 1fr; } .card-desc { display: none; } }
   @media (pointer: coarse), (max-width: 900px) {
-    .actions button, :global(.grid.compact) .actions button { min-height: 44px; padding: 8px; font-size: .85rem; }
+    .actions button, :global(.grid.compact) .actions button { min-width: 44px; min-height: 44px; }
   }
 </style>

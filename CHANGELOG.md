@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Video card actions are icon buttons; each label shows as a tooltip on hover or
+  keyboard focus and remains the button's accessible name.
+
 - Add an optional **Play on frame** video action that sends the video to the
   Lenovo Smart Frame over MQTT. It appears only when `FRAME_MQTT_URL` is set.
 
