@@ -118,6 +118,41 @@ test("refresh callback and failure-recording errors cannot release workers early
   assert.equal(db.hasVideo("video-b-safe"), true);
 });
 
+test("an inconclusive probe keeps an upload out of the feed until a manual retry confirms its format", async (t) => {
+  const { db } = tempDb(t);
+  db.upsertChannel(CHANNEL_A, "Test");
+  db.upsertVideos([{ video_id: "older", channel_id: CHANNEL_A, title: "Older", published: "2025-01-01", short_status: "long" }]);
+  let retry = false;
+  t.mock.method(global, "fetch", async (url) => {
+    if (String(url).includes("/playlistItems?")) {
+      return retry ? Response.json({ items: [] }) : apiResponse(CHANNEL_A, "pending");
+    }
+    return retry
+      ? new Response(null, { status: 303, headers: { location: "/watch?v=pending" } })
+      : new Response(null, { status: 429 });
+  });
+  const options = { mode: "api", apiKey: "key", keep: 1 };
+  const first = await refreshChannels(db, [CHANNEL_A], options);
+  assert.equal(first.new_videos, 0);
+  assert.equal(first.classification_unknown, 1);
+  assert.deepEqual(first.shorts_probe_failures, { "HTTP 429": 1 });
+  assert.deepEqual(db.listRefreshRuns(1)[0].shorts_probe_failures, first.shorts_probe_failures);
+  assert.equal(db.getChannelMeta(CHANNEL_A).last_refresh_had_upload, 1);
+  assert.equal(db.getVideoClassification("pending"), "unknown");
+  assert.deepEqual(db.queryVideos().map(v => v.video_id), ["older"]);
+  assert.equal(db.getUnreadCounts()[CHANNEL_A], 1);
+  assert.equal(db.getStats().videoCount, 1);
+
+  retry = true;
+  db.db.prepare("UPDATE videos SET short_last_checked_at = ? WHERE video_id = ?").run("2000-01-01", "pending");
+  const second = await refreshChannels(db, [CHANNEL_A], options);
+  assert.equal(second.pending_reclassified, 1);
+  assert.equal(second.new_videos, 1);
+  assert.equal(db.getChannelMeta(CHANNEL_A).last_refresh_had_upload, 0);
+  assert.deepEqual(db.queryVideos().map(v => v.video_id), ["pending"]);
+  assert.equal(db.getUnreadCounts()[CHANNEL_A], 1);
+});
+
 test("existing unknown in feed obeys pacing and pending return highlight survives", async (t) => {
   const { db } = tempDb(t);
   db.upsertChannel(CHANNEL_A, "Pending");
@@ -136,6 +171,7 @@ test("existing unknown in feed obeys pacing and pending return highlight survive
   assert.equal(probes, 0);
   assert.equal(summary.pending_unknown_total, 1);
   assert.equal(summary.pending_unknown_due, 0);
+  assert.deepEqual(db.queryVideos(), []);
   db.recordVideoClassification("pending", "long", "2026-07-20T00:00:00.000Z");
   const row = db.queryVideos({ limit: 10 }).find((video) => video.video_id === "pending");
   assert.equal(row.highlight_reason, "return_after_6_months");

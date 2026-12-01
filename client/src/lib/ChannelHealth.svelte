@@ -1,4 +1,5 @@
 <script>
+  import { shortsStatusSuffix } from "./refresh-report.js";
   import { onMount } from "svelte";
   import ModalShell from "./ModalShell.svelte";
   import {
@@ -57,8 +58,8 @@
   function refreshSelected() {
     const ids = [...selected];
     return act(ids, bulkRefresh, (result) => ({
-      message: `${result.summary.checked || 0} checked · ${result.summary.skipped || 0} muted · ${result.summary.errors || 0} errors · ${result.summary.api_units || 0} API units · ${result.summary.daily_remaining ?? "?"} left`,
-      type: result.summary.errors ? "warning" : "success",
+      message: `${result.summary.checked || 0} checked · ${result.summary.skipped || 0} muted · ${result.summary.errors || 0} errors · ${result.summary.api_units || 0} API units · ${result.summary.daily_remaining ?? "?"} left${shortsStatusSuffix(result.summary)}`,
+      type: result.summary.errors || result.summary.classification_unknown ? "warning" : "success",
     }));
   }
   function favoriteSelected(favorite) {
@@ -125,7 +126,7 @@
       </article>
     {/each}
   </div>
-  <details><summary>Recent refresh reports ({$refreshRuns.length})</summary>{#each $refreshRuns.slice(0,10) as run}<p class:danger-text={run.errors > 0}>{new Date(run.started_at).toLocaleString()} · {run.trigger} · {run.checked} checked · {run.errors || 0} errors · {run.api_units} units · {run.daily_remaining ?? "?"} left</p>{/each}</details>
+  <details><summary>Recent refresh reports ({$refreshRuns.length})</summary>{#each $refreshRuns.slice(0,10) as run}<p class:danger-text={run.errors > 0}>{new Date(run.started_at).toLocaleString()} · {run.trigger} · {run.checked} checked · {run.errors || 0} errors · {run.api_units} units · {run.daily_remaining ?? "?"} left{shortsStatusSuffix(run)}</p>{/each}</details>
 </ModalShell>
 
 <style>

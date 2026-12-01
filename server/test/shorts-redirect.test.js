@@ -19,3 +19,17 @@ test("Shorts classification trusts only same-video YouTube watch redirects", asy
     assert.equal(await checkIsShort(id), expected);
   }
 });
+
+test("inconclusive probe reasons are aggregated without retaining redirect URLs", async (t) => {
+  const metrics = { shorts_probes: 0 };
+  const responses = [
+    new Response(null, { status: 429 }),
+    new Response(null, { status: 302, headers: { location: "/signin" } }),
+  ];
+  t.mock.method(globalThis, "fetch", async () => {
+    if (responses.length) return responses.shift();
+    throw Object.assign(new Error("Upstream response timed out"), { code: "upstreamTimeout" });
+  });
+  for (let attempt = 0; attempt < 3; attempt++) assert.equal(await checkIsShort("abcdefghijk", metrics), "unknown");
+  assert.deepEqual(metrics.shorts_probe_failures, { "HTTP 429": 1, "unexpected redirect": 1, timeout: 1 });
+});

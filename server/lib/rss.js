@@ -1,4 +1,4 @@
-const { XMLParser } = require("fast-xml-parser");
+const { XMLParser, XMLValidator } = require("fast-xml-parser");
 const { recordNetwork } = require("./quota");
 const { fetchBuffered } = require("./fetch");
 
@@ -45,9 +45,10 @@ function pickString(v) {
 }
 
 function parseFeed(xml, channelId) {
+  if (XMLValidator.validate(xml) !== true) throw new Error("Invalid YouTube RSS XML");
   const parsed = parser.parse(xml);
+  if (!Object.hasOwn(parsed, "feed")) throw new Error("YouTube RSS response is missing an Atom feed");
   const feed = parsed.feed;
-  if (!feed) return { channelTitle: null, videos: [] };
 
   const channelTitle = pickString(feed.author?.name) || pickString(feed.title) || null;
   const entries = asArray(feed.entry);
@@ -112,13 +113,17 @@ async function fetchChannelFeed(channelId, cached = {}, context = {}) {
     };
   }
 
-  const { channelTitle, videos } = parseFeed(xml, channelId);
+  let parsed;
+  try {
+    parsed = parseFeed(xml, channelId);
+  } catch (err) {
+    return { channelId, status: "error", videos: [], error: err.message };
+  }
   return {
     channelId,
     status: "ok",
     source: "rss",
-    videos,
-    channelTitle,
+    ...parsed,
     etag: resp.headers.get("etag"),
     lastModified: resp.headers.get("last-modified"),
   };

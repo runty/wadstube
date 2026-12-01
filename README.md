@@ -178,9 +178,9 @@ shorts.
 - **Live progress UI** — a per-channel overlay shows each channel as it's
   fetched, with a `done/total` counter, running "new videos" tally, and error
   count
-- **No YouTube Shorts** — shorts are automatically detected (via a free HEAD
-  request) and filtered out; transient classification failures remain `unknown`
-  and are retried on later refreshes
+- **No YouTube Shorts** — videos appear in the feed once a free HEAD request
+  confirms they are long-form. Inconclusive checks are retried on later manual
+  refreshes.
 - **Search** — filter videos by title, channel name, or description
 - **Drag-and-drop** — drag any YouTube URL (video, channel, @handle, shorts,
   live) onto a folder to add that channel
@@ -251,7 +251,8 @@ flowchart LR
    run uses RSS; authoritative quota/rate-limit errors during an API run also
    trip an RSS fallback breaker. New videos are inserted, existing ones have
    title/description/thumbnail/publication date refreshed, and each channel keeps the last
-   `MAX_VIDEOS` visible entries plus a bounded Shorts cache.
+   `MAX_VIDEOS` visible entries, with separate caps of the same size for
+   confirmed Shorts and videos awaiting classification.
 5. **Smart selection** — the manual folder/all request checks stored
    refresh/upload timestamps and whether the previous successful refresh
    discovered a new upload. It applies the active persisted policy, or the
@@ -299,9 +300,9 @@ and prototype-pollution keys are stripped. Resolved channel IDs must match
 `^UC[A-Za-z0-9_-]{22}$`; a nonempty legacy reference that does not match is
 preserved with `unresolved: true` and excluded from all network and SQLite
 channel paths. Empty or structurally malformed channel entries remain validation
-losses. Startup repairs are persisted after saving the original as
-`tube.json.pre-normalize.*`; restores are rejected with detailed validation
-errors if normalization would drop folders or channels.
+losses. Startup saves the original as `tube.json.pre-normalize.*` before applying
+lossless repairs. When normalization would drop folders or channels, startup
+and restore stop with a validation error.
 
 **`wadstube.db`** — SQLite, WAL mode. Core tables include:
 

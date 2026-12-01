@@ -71,8 +71,8 @@ module.exports = function (appState) {
       view,
       favorites,
       sort,
-      limit: limit + 1,
-    });
+      limit,
+    }, { lookAhead: true });
     const hasMore = rows.length > limit;
     if (hasMore) rows.length = limit;
     const ruleLabels = new Map([

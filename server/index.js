@@ -45,7 +45,12 @@ if (!API_KEY && REFRESH_MODE_MANUAL === "api") {
   process.exit(1);
 }
 
-const data = loadData(DATA_DIR);
+let data;
+try { data = loadData(DATA_DIR); }
+catch (err) {
+  console.error(`[startup] ${err.message}`);
+  process.exit(1);
+}
 const db = new Db(DB_FILE);
 migrateCacheJsonIfNeeded(db, DATA_DIR);
 const expiredStartupVideos = db.expireVideoMetadata();
@@ -119,7 +124,7 @@ if (process.env.TRUST_PROXY) {
 app.use(securityHeaders);
 app.use("/api", (req, res, next) => {
   if (appState.recoveryRequired && !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
-    return res.status(503).json({ error: "Restore recovery required before further changes or restart", recoverySnapshot: appState.recoveryRequired });
+    return res.status(503).json({ error: "Subscription recovery required before further changes or restart", recoverySnapshot: appState.recoveryRequired });
   }
   next();
 });

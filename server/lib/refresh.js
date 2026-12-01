@@ -55,16 +55,6 @@ async function classifyPendingVideos(db, videos, limit, {
       pending.push(video);
     }
   }
-  if (!pending.length) {
-    return {
-      newVisible: 0,
-      newShorts: 0,
-      unknown: 0,
-      byId: new Map(),
-      statusById,
-      probed: 0,
-    };
-  }
   const classified = await Promise.all(
     pending.map((v) =>
       limit(async () => ({
@@ -90,10 +80,9 @@ async function classifyPendingVideos(db, videos, limit, {
     ) {
       video.pending_highlight_reason = highlightRule.id;
     }
-    if (video.short_status === "unknown") unknown++;
-    if (!freshIds.has(video.video_id)) continue;
-    if (video.short_status === "short") newShorts++;
-    else newVisible++;
+    if (video.short_status === "long") newVisible++;
+    else if (video.short_status === "short") newShorts++;
+    else unknown++;
   }
   return {
     newVisible,
@@ -101,7 +90,7 @@ async function classifyPendingVideos(db, videos, limit, {
     unknown,
     byId: new Map(classified.map((v) => [v.video_id, v])),
     statusById,
-    probed: classified.length,
+    hadUpload: freshIds.size > 0,
   };
 }
 
@@ -171,6 +160,7 @@ async function refreshChannels(db, channelIds, opts = {}, onEvent = null) {
       rss_fallbacks: metrics.rss_fallbacks,
       fallback_reason: metrics.fallback_reason,
       shorts_probes: metrics.shorts_probes,
+      shorts_probe_failures: metrics.shorts_probe_failures || {},
       daily_remaining: dailyRemaining,
       quota: quotaStatus,
     };
@@ -348,8 +338,7 @@ async function refreshChannels(db, channelIds, opts = {}, onEvent = null) {
       checkedAt: now,
       successAt: now,
     });
-    const hadUpload = classified.newVisible + classified.newShorts > 0;
-    db.recordChannelRefreshSuccess?.(id, now, "ok", hadUpload);
+    db.recordChannelRefreshSuccess?.(id, now, "ok", classified.hadUpload);
     updated++;
 
     emit({
@@ -406,11 +395,18 @@ async function refreshChannels(db, channelIds, opts = {}, onEvent = null) {
     // window. Selection is DB-backed and exponentially paced per video.
     const pending = db.listPendingShorts?.(pendingShortLimit, new Date().toISOString(), ids) || [];
     let pendingReclassified = 0;
+    const reclassifiedChannels = new Set();
     const pendingResults = await Promise.allSettled(pending.map((video) => shortLimit(async () => {
       const status = await checkIsShort(video.video_id, metrics);
       db.recordVideoClassification?.(video.video_id, status);
-      if (status !== "unknown") pendingReclassified++;
+      if (status !== "unknown") {
+        pendingReclassified++;
+        reclassifiedChannels.add(video.channel_id);
+        if (status === "long") newVideoCount++;
+        else newShortCount++;
+      }
     })));
+    for (const id of reclassifiedChannels) db.pruneChannel(id, keep);
     errors += pendingResults.filter((result) => result.status === "rejected").length;
     const pendingUnknownTotal = db.countUnknownShorts?.() || 0;
     const summary = {
@@ -445,7 +441,7 @@ async function refreshChannels(db, channelIds, opts = {}, onEvent = null) {
 // Node's event loop.
 function tryAcquireLock(appState) {
   if (appState.recoveryRequired) {
-    throw Object.assign(new Error(`Restore recovery required: ${appState.recoveryRequired}`), { status: 503 });
+    throw Object.assign(new Error(`Subscription recovery required: ${appState.recoveryRequired}`), { status: 503 });
   }
   if (appState.refreshLock) return null;
   let release;

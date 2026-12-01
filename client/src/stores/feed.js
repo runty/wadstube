@@ -1,6 +1,7 @@
 import { writable, get } from "svelte/store";
 import { fetchRequest as fetch } from "./request.js";
 import { acknowledgeAllReturnBatches, acknowledgeReturns, getReturns, resolveSubscription } from "./operations.js";
+import { shortsStatusSuffix } from "../lib/refresh-report.js";
 
 export const folders = writable([]);
 export const videos = writable([]);
@@ -33,8 +34,8 @@ export async function reconcileRefresh() {
       refreshRecovery.set("A server refresh or data operation is still running. Checking status; no refresh will be restarted.");
     } else if (needsOutcome) {
       refreshRecovery.set(run
-        ? `Server refresh #${run.id}: ${run.status}${run.errors ? ` (${run.errors} channel errors)` : ""}. See Operations for the report.`
-        : "Server is idle. A matching refresh outcome could not be confirmed; check Operations before retrying.");
+        ? `Server refresh #${run.id} ended with status ${run.status}${run.errors ? ` (${run.errors} channel errors)` : ""}${shortsStatusSuffix(run)}. See Channel Health for the report.`
+        : "The server is idle and the refresh outcome could not be confirmed. Check Channel Health before retrying.");
       pendingRunId = null;
       try { sessionStorage.removeItem("wadstube-refresh-run"); } catch {}
       await Promise.allSettled([loadFolders(), reloadCachedChannelLists(), reloadCurrentVideosAndReturns(), loadQuotaStatus()]);
@@ -362,6 +363,32 @@ export async function moveChannelApi(sourceFolderName, channelId, destFolderName
   return data;
 }
 
+let readerCountsTimer;
+let returnCountsDirty = false;
+
+function scheduleReaderCounts({ returns }) {
+  returnCountsDirty ||= returns;
+  clearTimeout(readerCountsTimer);
+  readerCountsTimer = setTimeout(() => {
+    void Promise.allSettled([loadFolders(), reloadChannelUnreadCounts()]);
+    if (returnCountsDirty) void loadReturnCount().catch(() => {});
+    returnCountsDirty = false;
+  }, 200);
+}
+
+async function reloadChannelUnreadCounts() {
+  if (!Object.keys(get(channelLists)).length) return;
+  const response = await fetch(`${API}/api/videos/counts`);
+  if (!response.ok) throw new Error(`Failed to load unread counts (${response.status})`);
+  const { unreadByChannel } = await response.json();
+  channelLists.update((lists) => Object.fromEntries(Object.entries(lists).map(([id, rows]) => [
+    id, rows.map((row) => ({
+      ...row,
+      unreadCount: Object.hasOwn(unreadByChannel, row.id) ? unreadByChannel[row.id] : 0,
+    })),
+  ])));
+}
+
 export async function setVideoState(videoId, changes) {
   const resp = await fetch(`${API}/api/videos/${encodeURIComponent(videoId)}/state`, {
     method: "PATCH",
@@ -380,7 +407,9 @@ export async function setVideoState(videoId, changes) {
       (get(viewFilter) === "hidden" && !state.hidden)) {
     videos.update((rows) => rows.filter((video) => video.video_id !== videoId));
   }
-  Promise.allSettled([loadFolders(), reloadCachedChannelLists()]);
+  if ("watched" in changes || "hidden" in changes) {
+    scheduleReaderCounts({ returns: "hidden" in changes });
+  }
   return state;
 }
 

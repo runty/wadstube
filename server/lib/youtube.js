@@ -94,6 +94,13 @@ async function youtubeApiRequest(apiKey, resource, params, action, context = {})
 // Free Shorts detection via HEAD request to the /shorts/ URL. A transient or
 // unexpected response remains unknown so a later refresh can retry it.
 async function checkIsShort(videoId, metrics = null) {
+  function inconclusive(reason) {
+    if (metrics) {
+      const failures = metrics.shorts_probe_failures ||= {};
+      failures[reason] = (failures[reason] || 0) + 1;
+    }
+    return "unknown";
+  }
   try {
     recordNetwork(metrics, "shorts");
     const { response: resp } = await fetchBuffered(
@@ -103,16 +110,19 @@ async function checkIsShort(videoId, metrics = null) {
     if (resp.status === 200) return "short";
     if ([301, 302, 303, 307, 308].includes(resp.status)) {
       const location = resp.headers.get("location");
-      if (!location) return "unknown";
+      if (!location || !URL.canParse(location, "https://www.youtube.com")) {
+        return inconclusive("unexpected redirect");
+      }
       const target = new URL(location, "https://www.youtube.com");
       // Consent/login/interstitial redirects do not establish video format.
       if (target.protocol === "https:" && !target.username && !target.password &&
           ["www.youtube.com", "youtube.com", "m.youtube.com"].includes(target.host) &&
           target.pathname === "/watch" && target.searchParams.get("v") === videoId) return "long";
+      return inconclusive("unexpected redirect");
     }
-    return "unknown";
-  } catch {
-    return "unknown";
+    return inconclusive(`HTTP ${resp.status}`);
+  } catch (err) {
+    return inconclusive(err?.code === "upstreamTimeout" ? "timeout" : "network error");
   }
 }
 

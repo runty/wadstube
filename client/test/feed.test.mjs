@@ -24,6 +24,35 @@ function json(data, status = 200) {
   });
 }
 
+test("starring makes no count reads and consecutive watch changes share count requests", async (t) => {
+  const calls = [];
+  const channel = { id: "UCaaaaaaaaaaaaaaaaaaaaaa", unreadCount: 5 };
+  feed.channelLists.set({ source: [channel], other: [channel] });
+  t.after(() => feed.channelLists.set({}));
+  let finishCounts;
+  const countsRead = new Promise(resolve => { finishCounts = resolve; });
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    calls.push(url);
+    if (options?.method === "PATCH") return json({ state: JSON.parse(options.body) });
+    if (url === "/api/folders") return json([]);
+    if (url === "/api/videos/counts") {
+      return { ok: true, json: async () => {
+        setImmediate(finishCounts);
+        return { unreadByChannel: { [channel.id]: 3 } };
+      } };
+    }
+    assert.fail(`Unexpected request ${url}`);
+  });
+  await feed.setVideoState("first", { starred: true });
+  assert.deepEqual(calls, ["/api/videos/first/state"]);
+  await feed.setVideoState("first", { watched: true });
+  await feed.setVideoState("second", { watched: true });
+  await countsRead;
+  assert.deepEqual(calls.slice(3), ["/api/folders", "/api/videos/counts"]);
+  assert.equal(get(feed.channelLists).source[0].unreadCount, 3);
+  assert.equal(get(feed.channelLists).other[0].unreadCount, 3);
+});
+
 test("return-first sort is restored from the URL", () => {
   loc.search = "?sort=returning&view=returns";
   feed.initializeUrlState();
@@ -442,7 +471,7 @@ test("truncated refresh does not claim success; reconciliation is read-only and 
   assert.match(get(feed.refreshRecovery), /interrupted/);
   resolveStatus(json({ running: false, recentRuns: [{ id: 73, status: "complete" }, { id: 72, status: "error", errors: 2 }] }));
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.match(get(feed.refreshRecovery), /#72: error/);
+  assert.match(get(feed.refreshRecovery), /#72 ended with status error/);
   assert.equal(calls.filter(call => call.method === "POST").length, 1);
   assert.equal(get(feed.serverRefreshing), false);
   const confirmed = get(feed.refreshRecovery);

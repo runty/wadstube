@@ -170,7 +170,7 @@ test("system GET is cheap and explicit database check is rate limited", async (t
   assert.equal(health.refresh.policySource, "persisted");
   assert.equal(health.database.channelCount, 1);
   assert.equal(health.database.totalVideoCount, 4);
-  assert.equal(health.database.visibleVideoCount, 3);
+  assert.equal(health.database.visibleVideoCount, 2);
   assert.equal(health.database.shortCount, 1);
   assert.equal(health.database.returnVideoCount, 2);
   assert.equal(health.database.unknownVideoCount, 1);
@@ -215,6 +215,12 @@ test("nightly backup verifies staged structure and preserves old snapshots on fa
   });
   assert.equal(badSqlite.ok, false);
   assert.match(badSqlite.error.message, /wadstube\.db verification failed/);
+  assert.deepEqual([hash(publishedTube), hash(publishedDb)], oldHashes);
+  const emptySqlite = createBackup(dir, {
+    vacuumInto(destination) { fs.writeFileSync(destination, ""); },
+  });
+  assert.equal(emptySqlite.ok, false);
+  assert.match(emptySqlite.error.message, /schema version 0/);
   assert.deepEqual([hash(publishedTube), hash(publishedDb)], oldHashes);
   assert.throws(() => verifyBackup(dir, "2026-02-30"), /valid YYYY-MM-DD/);
   assert.throws(() => listBackupDetails(dir, 101), /1 to 100/);

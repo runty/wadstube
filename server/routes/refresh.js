@@ -2,7 +2,7 @@ const express = require("express");
 
 module.exports = function (appState) {
   const router = express.Router();
-  const { isResolvedChannel, syncChannelNames, saveData, resolveFolderRouteId } =
+  const { isResolvedChannel, syncChannelNames, commitSubscriptionChange, resolveFolderRouteId } =
     require("../lib/data");
   const {
     refreshChannels,
@@ -14,9 +14,10 @@ module.exports = function (appState) {
 
   function syncNamesFromDb() {
     const names = appState.db.getChannelNames();
-    const updated = syncChannelNames(appState.data, names);
+    const nextData = structuredClone(appState.data);
+    const updated = syncChannelNames(nextData, names);
     if (updated > 0) {
-      saveData(appState.dataDir, appState.data);
+      commitSubscriptionChange(appState, nextData);
       console.log(`Updated ${updated} channel name(s) in tube.json`);
     }
   }
@@ -113,6 +114,7 @@ module.exports = function (appState) {
         rss_fallbacks: summary.rss_fallbacks,
         fallback_reason: summary.fallback_reason,
         shorts_probes: summary.shorts_probes,
+        shorts_probe_failures: summary.shorts_probe_failures,
         pending_unknown_total: summary.pending_unknown_total,
         pending_unknown_due: summary.pending_unknown_due,
         pending_reclassified: summary.pending_reclassified,

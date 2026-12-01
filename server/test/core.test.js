@@ -89,7 +89,7 @@ test("legacy DB migration preserves data and separates visible retention", (t) =
 
   const db = new Db(file);
   t.after(() => db.close());
-  assert.equal(db.db.pragma("user_version", { simple: true }), 12);
+  assert.equal(db.db.pragma("user_version", { simple: true }), 13);
   assert.deepEqual(
     db.db
       .prepare("SELECT video_id, short_status FROM videos ORDER BY video_id")
@@ -282,7 +282,7 @@ test("reader and channel preference APIs expose durable state", async (t) => {
   response = await fetch(`${base}/channels/${CHANNEL_A}`, { method: "DELETE" });
   assert.equal(response.status, 200);
   assert.equal((await response.json()).removedMemberships, 2);
-  assert.equal(dataLib.allReferencedChannelIds(data).has(CHANNEL_A), false);
+  assert.equal(dataLib.allReferencedChannelIds(appState.data).has(CHANNEL_A), false);
   assert.equal(db.getChannelMeta(CHANNEL_A), null);
   assert.equal(db.queryVideos({}).some((video) => video.channel_id === CHANNEL_A), false);
   assert.equal(dataLib.allReferencedChannelIds(dataLib.loadData(dir)).has(CHANNEL_A), false,
@@ -365,8 +365,8 @@ test("unresolved subscriptions stay visible and manageable without entering DB h
 
   response = await fetch(`${base}/folders/destination/channels/${encoded}`, { method: "DELETE" });
   assert.equal(response.status, 200);
-  assert.equal(data.folders[1].channels.length, 0);
-  assert.equal(data.folders[0].channels.length, 2);
+  assert.equal(appState.data.folders[1].channels.length, 0);
+  assert.equal(appState.data.folders[0].channels.length, 2);
 
   response = await fetch(`${base}/folders/source/channels`, {
     method: "POST",

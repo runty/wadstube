@@ -4,12 +4,14 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const http = require("node:http");
+const { spawnSync } = require("node:child_process");
 const express = require("express");
 const Db = require("../lib/db");
-const { saveData } = require("../lib/data");
+const { commitSubscriptionChange, loadData, saveData } = require("../lib/data");
 const { restoreData } = require("../lib/restore");
 const { tryAcquireLock, refreshChannels } = require("../lib/refresh");
 const { fetchBuffered } = require("../lib/fetch");
+const { fetchChannelFeed } = require("../lib/rss");
 const { resolveUrl, fetchChannelViaApi } = require("../lib/youtube");
 const CHANNEL = "UCaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -24,6 +26,110 @@ function fixture(t) {
   t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   return { dataDir: dir, data, db, refreshLock: null };
 }
+
+test("startup preserves SQLite when an existing subscription file cannot be loaded", t => {
+  const state = fixture(t);
+  const tube = path.join(state.dataDir, "tube.json");
+  for (const input of ["{", JSON.stringify({ version: 1, folders: [null] }), null]) {
+    if (input === null) fs.unlinkSync(tube);
+    else fs.writeFileSync(tube, input);
+    const child = spawnSync(process.execPath, [path.join(__dirname, "../index.js")], {
+      env: { ...process.env, DATA_DIR: state.dataDir, REFRESH_MODE_MANUAL: "rss", PORT: "0" },
+      encoding: "utf8", timeout: 5_000,
+    });
+    assert.equal(child.status, 1, child.stderr);
+    assert.match(child.stderr, /known-good backup/);
+    assert.equal(state.db.queryVideos({ view: "starred" })[0].watched, true);
+    if (input === null) assert.equal(fs.existsSync(tube), false);
+    else assert.equal(fs.readFileSync(tube, "utf8"), input);
+  }
+});
+
+test("folder HTTP edits roll back on file or database failure", async t => {
+  const state = fixture(t);
+  const app = express();
+  app.use(express.json());
+  app.use("/folders", require("../routes/folders")(state));
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await new Promise(resolve => server.once("listening", resolve));
+  const url = `http://127.0.0.1:${server.address().port}/folders/original`;
+  const tmp = path.join(state.dataDir, "tube.json.tmp");
+  fs.mkdirSync(tmp);
+  const previous = state.data;
+  const rename = await fetch(url, {
+    method: "PATCH", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ newName: "Edited" }),
+  });
+  assert.equal(rename.status, 500);
+  assert.equal(state.data, previous);
+  fs.rmdirSync(tmp);
+
+  state.db.db.exec("CREATE TRIGGER fail_subscription_delete BEFORE DELETE ON channels BEGIN SELECT RAISE(ABORT, 'test failure'); END;");
+  const deletion = await fetch(url, { method: "DELETE" });
+  assert.equal(deletion.status, 500);
+  assert.match((await deletion.json()).error, /rolled back/);
+  assert.equal(state.data, previous);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(state.dataDir, "tube.json"))), previous);
+  assert.equal(state.db.queryVideos({ view: "starred" })[0].watched, true);
+});
+
+test("a failed subscription rollback leaves a recovery file and blocks startup", t => {
+  const state = fixture(t);
+  const rename = fs.renameSync;
+  let publications = 0;
+  t.mock.method(fs, "renameSync", (source, dest) => {
+    if (dest === path.join(state.dataDir, "tube.json") && ++publications === 2) {
+      throw new Error("test rollback failure");
+    }
+    rename(source, dest);
+  });
+  assert.throws(() => commitSubscriptionChange(state, { version: 1, folders: [] }, () => {
+    throw new Error("test database failure");
+  }), /Subscription recovery required/);
+  const marker = path.join(state.dataDir, state.recoveryRequired);
+  assert.deepEqual(JSON.parse(fs.readFileSync(marker)), state.data);
+  assert.throws(() => loadData(state.dataDir), /Interrupted subscription update/);
+  assert.throws(() => tryAcquireLock(state), { status: 503 });
+});
+
+test("RSS accepts an empty Atom feed and rejects HTML or malformed XML without validators", async t => {
+  let body;
+  t.mock.method(globalThis, "fetch", async () => new Response(body, { headers: { etag: "example" } }));
+  for (const invalid of ["<html><body>Unavailable</body></html>", "<feed><entry></feed>"]) {
+    body = invalid;
+    const result = await fetchChannelFeed(CHANNEL);
+    assert.equal(result.status, "error");
+    assert.equal(result.etag, undefined);
+  }
+  body = '<feed xmlns="http://www.w3.org/2005/Atom"></feed>';
+  const result = await fetchChannelFeed(CHANNEL);
+  assert.equal(result.status, "ok");
+  assert.deepEqual(result.videos, []);
+  assert.equal(result.etag, "example");
+});
+
+test("a full-size video page keeps its next-page cursor", async t => {
+  const { db } = fixture(t);
+  db.upsertVideos(Array.from({ length: 500 }, (_, index) => ({
+    video_id: `page-${index}`, channel_id: CHANNEL, title: "Video",
+    published: "2026-01-01", short_status: "long",
+  })));
+  const app = express();
+  app.use("/videos", require("../routes/videos")({ db }));
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await new Promise(resolve => server.once("listening", resolve));
+  const url = `http://127.0.0.1:${server.address().port}/videos`;
+  const page = await (await fetch(`${url}?limit=500`)).json();
+  assert.equal(page.videos.length, 500);
+  assert.equal(page.hasMore, true);
+  const tail = page.videos.at(-1);
+  const cursor = new URLSearchParams({ before: tail.published, before_id: tail.video_id });
+  const last = await (await fetch(`${url}?${cursor}`)).json();
+  assert.deepEqual(last.videos.map(({ video_id }) => video_id), ["original-video"]);
+  assert.equal(last.hasMore, false);
+});
 
 for (const operation of ["writeFileSync", "renameSync", "purgeOrphanChannels"]) {
   test(`restore ${operation} failure preserves memory, JSON, SQLite, and snapshot`, async t => {

@@ -16,7 +16,7 @@ module.exports = function (appState) {
     collectAllChannels,
     getUnresolvedChannelMembership,
     replaceUnresolvedChannel,
-    saveData,
+    commitSubscriptionChange,
     allReferencedChannelIds,
     isResolvedChannel,
     resolveFolderRouteId,
@@ -25,12 +25,9 @@ module.exports = function (appState) {
 
   // After mutations that may remove channels from the tree, drop their
   // rows from the DB so queryVideos doesn't surface ghost subscriptions.
-  function purgeOrphans() {
-    const referenced = allReferencedChannelIds(appState.data);
-    const removed = appState.db.purgeOrphanChannels(referenced);
-    if (removed > 0) {
-      console.log(`Purged ${removed} orphan channel(s) from the DB`);
-    }
+  function purgeOrphans(nextData) {
+    const removed = appState.db.purgeOrphanChannels(allReferencedChannelIds(nextData));
+    if (removed > 0) console.log(`Purged ${removed} orphan channel(s) from the DB`);
   }
   const { resolveUrl, httpStatusForYoutubeError } = require("../lib/youtube");
   const { acquireLockWhenIdle, releaseLock } = require("../lib/refresh");
@@ -39,10 +36,6 @@ module.exports = function (appState) {
     max: 30,
     name: "channel addition",
   });
-
-  function save() {
-    saveData(appState.dataDir, appState.data);
-  }
 
   async function whileRefreshIdle(action) {
     const handle = await acquireLockWhenIdle(appState);
@@ -99,6 +92,10 @@ module.exports = function (appState) {
     return databaseTitle || "Unknown";
   }
 
+  function mutationStatus(err) {
+    return err.httpStatus || (err.code ? httpStatusForYoutubeError(err, 400) : (err.status || 400));
+  }
+
   function validateFolderName(name) {
     if (!name || typeof name !== "string" || !name.trim()) return false;
     if (name.includes("..") || name.includes("/") || name.includes("\\") || name.includes("\0")) return false;
@@ -130,11 +127,12 @@ module.exports = function (appState) {
       const { name, parent } = req.body;
       if (!validateFolderName(name)) return res.status(400).json({ error: "Invalid folder name" });
       const parentId = parent?.trim() ? resolveFolderId(parent.trim(), res) : null;
-      createFolder(appState.data, name.trim(), parentId);
-      save();
+      const nextData = structuredClone(appState.data);
+      createFolder(nextData, name.trim(), parentId);
+      commitSubscriptionChange(appState, nextData);
       res.json({ ok: true, folders: summary() });
     } catch (err) {
-      res.status(httpStatusForYoutubeError(err, 400)).json({ error: err.message });
+      res.status(mutationStatus(err)).json({ error: err.message });
     }
   });
 
@@ -150,12 +148,11 @@ module.exports = function (appState) {
         const folder = findFolder(nextData.folders, id);
         if (req.body.muted) folder.muted = true;
         else delete folder.muted;
-        saveData(appState.dataDir, nextData);
-        appState.data = nextData;
+        commitSubscriptionChange(appState, nextData);
       });
       res.json({ ok: true, folders: summary() });
     } catch (err) {
-      res.status(err.status || (/not found/i.test(err.message) ? 404 : 500)).json({ error: err.message });
+      res.status(err.httpStatus || err.status || (/not found/i.test(err.message) ? 404 : 500)).json({ error: err.message });
     }
   });
 
@@ -164,11 +161,12 @@ module.exports = function (appState) {
     try {
       const { newName } = req.body;
       if (!validateFolderName(newName)) return res.status(400).json({ error: "Invalid folder name" });
-      renameFolder(appState.data, resolveFolderId(req.params.name, res), newName.trim());
-      save();
+      const nextData = structuredClone(appState.data);
+      renameFolder(nextData, resolveFolderId(req.params.name, res), newName.trim());
+      commitSubscriptionChange(appState, nextData);
       res.json({ ok: true, folders: summary() });
     } catch (err) {
-      res.status(400).json({ error: err.message });
+      res.status(err.httpStatus || err.status || 400).json({ error: err.message });
     }
   });
 
@@ -176,13 +174,13 @@ module.exports = function (appState) {
   router.delete("/:name", async (req, res) => {
     try {
       await whileRefreshIdle(() => {
-        deleteFolder(appState.data, resolveFolderId(req.params.name, res));
-        save();
-        purgeOrphans();
+        const nextData = structuredClone(appState.data);
+        deleteFolder(nextData, resolveFolderId(req.params.name, res));
+        commitSubscriptionChange(appState, nextData, () => purgeOrphans(nextData));
       });
       res.json({ ok: true, folders: summary() });
     } catch (err) {
-      res.status(httpStatusForYoutubeError(err, 400)).json({ error: err.message });
+      res.status(mutationStatus(err)).json({ error: err.message });
     }
   });
 
@@ -239,14 +237,14 @@ module.exports = function (appState) {
       }
 
       const folderId = resolveFolderId(req.params.name, res);
-      addChannel(appState.data, folderId, channelId, channelName);
-      if (!appState.db.getChannelMeta(channelId)) {
-        appState.db.upsertChannel(channelId, channelName || "Unknown");
-      }
-      save();
+      const nextData = structuredClone(appState.data);
+      addChannel(nextData, folderId, channelId, channelName);
+      const seedChannel = appState.db.getChannelMeta(channelId) ? undefined :
+        () => appState.db.upsertChannel(channelId, channelName || "Unknown");
+      commitSubscriptionChange(appState, nextData, seedChannel);
       res.json({ ok: true, channelId, channelName, folders: summary() });
     } catch (err) {
-      res.status(httpStatusForYoutubeError(err, 400)).json({ error: err.message });
+      res.status(mutationStatus(err)).json({ error: err.message });
     }
   });
 
@@ -273,7 +271,6 @@ module.exports = function (appState) {
       }
       let replacement;
       await whileRefreshIdle(() => {
-        const originalData = structuredClone(appState.data);
         const nextData = structuredClone(appState.data);
         replacement = replaceUnresolvedChannel(
           nextData,
@@ -281,35 +278,8 @@ module.exports = function (appState) {
           req.params.legacyId,
           { channelId: resolved.channelId, channelName: resolved.channelTitle },
         );
-        try {
-          saveData(appState.dataDir, nextData);
-        } catch (err) {
-          err.httpStatus = 500;
-          throw err;
-        }
-        appState.data = nextData;
-        try {
-          appState.db.upsertChannel(resolved.channelId, resolved.channelTitle || "Unknown");
-        } catch (dbError) {
-          try {
-            saveData(appState.dataDir, originalData);
-            appState.data = originalData;
-          } catch (recoveryError) {
-            appState.data = nextData;
-            const err = new Error(
-              `Resolved-channel database update failed (${dbError.message}); ` +
-                `subscription recovery also failed (${recoveryError.message}). ` +
-                "The saved replacement remains active and requires recovery.",
-            );
-            err.httpStatus = 500;
-            throw err;
-          }
-          const err = new Error(
-            `Resolved-channel database update failed; subscription changes were rolled back: ${dbError.message}`,
-          );
-          err.httpStatus = 500;
-          throw err;
-        }
+        commitSubscriptionChange(appState, nextData,
+          () => appState.db.upsertChannel(resolved.channelId, resolved.channelTitle || "Unknown"));
       });
       res.json({
         ok: true,
@@ -320,8 +290,7 @@ module.exports = function (appState) {
         channel: replacement,
       });
     } catch (err) {
-      const status = err.httpStatus ||
-        (err.status === 409 ? 409 : httpStatusForYoutubeError(err, 400));
+      const status = mutationStatus(err);
       res.status(status).json({ error: err.message });
     }
   });
@@ -330,13 +299,13 @@ module.exports = function (appState) {
   router.delete("/:name/channels/:channelId", async (req, res) => {
     try {
       await whileRefreshIdle(() => {
-        removeChannel(appState.data, resolveFolderId(req.params.name, res), req.params.channelId);
-        save();
-        purgeOrphans();
+        const nextData = structuredClone(appState.data);
+        removeChannel(nextData, resolveFolderId(req.params.name, res), req.params.channelId);
+        commitSubscriptionChange(appState, nextData, () => purgeOrphans(nextData));
       });
       res.json({ ok: true, folders: summary() });
     } catch (err) {
-      res.status(400).json({ error: err.message });
+      res.status(err.httpStatus || err.status || 400).json({ error: err.message });
     }
   });
 
@@ -350,11 +319,12 @@ module.exports = function (appState) {
       if (newName.trim().length > 200) {
         return res.status(400).json({ error: "Channel name too long" });
       }
-      renameChannel(appState.data, resolveFolderId(req.params.name, res), req.params.channelId, newName.trim());
-      save();
+      const nextData = structuredClone(appState.data);
+      renameChannel(nextData, resolveFolderId(req.params.name, res), req.params.channelId, newName.trim());
+      commitSubscriptionChange(appState, nextData);
       res.json({ ok: true, name: newName.trim() });
     } catch (err) {
-      res.status(400).json({ error: err.message });
+      res.status(err.httpStatus || err.status || 400).json({ error: err.message });
     }
   });
 
@@ -367,11 +337,12 @@ module.exports = function (appState) {
       }
       const sourceId = resolveFolderId(req.params.name, res);
       const destinationId = resolveFolderId(destFolder, res);
-      moveChannel(appState.data, sourceId, req.params.channelId, destinationId);
-      save();
+      const nextData = structuredClone(appState.data);
+      moveChannel(nextData, sourceId, req.params.channelId, destinationId);
+      commitSubscriptionChange(appState, nextData);
       res.json({ ok: true, folders: summary() });
     } catch (err) {
-      res.status(400).json({ error: err.message });
+      res.status(err.httpStatus || err.status || 400).json({ error: err.message });
     }
   });
 

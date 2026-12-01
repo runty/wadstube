@@ -2,7 +2,7 @@ const crypto = require("crypto");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const Database = require("better-sqlite3");
+const { verifyBackupDirectory } = require("./backup");
 const { acquireLockWhenIdle, releaseLock } = require("./refresh");
 
 const BLOCK = 512;
@@ -71,11 +71,7 @@ async function createFullBackup(dataDir, db, appState, { outputDir = os.tmpdir()
     db.vacuumInto(snapshotPath);
     fs.writeFileSync(tubePath, JSON.stringify(appState.data, null, 2) + "\n");
 
-    const snapshot = new Database(snapshotPath, { readonly: true, fileMustExist: true });
-    let integrity;
-    try { integrity = snapshot.pragma("quick_check", { simple: true }); }
-    finally { snapshot.close(); }
-    if (integrity !== "ok") throw new Error(`SQLite snapshot integrity check failed: ${integrity}`);
+    const { quickCheck } = verifyBackupDirectory(workDir);
 
     const createdAt = new Date().toISOString();
     const [tubeInfo, dbInfo] = await Promise.all([sha256File(tubePath), sha256File(snapshotPath)]);
@@ -84,7 +80,7 @@ async function createFullBackup(dataDir, db, appState, { outputDir = os.tmpdir()
       version: 2,
       createdAt,
       appDataVersion: appState.data.version,
-      sqliteQuickCheck: integrity,
+      sqliteQuickCheck: quickCheck,
       files: {
         "tube.json": tubeInfo,
         "wadstube.db": dbInfo,
@@ -204,16 +200,7 @@ async function verifyFullBackup(filePath, { extractDir = null } = {}) {
   }
   if (extractDir) {
     try {
-      const tube = JSON.parse(fs.readFileSync(path.join(extractDir, "tube.json"), "utf8"));
-      if (!tube || !Array.isArray(tube.folders)) throw new Error("Extracted tube.json is invalid");
-      const snapshot = new Database(path.join(extractDir, "wadstube.db"), {
-        readonly: true,
-        fileMustExist: true,
-      });
-      let integrity;
-      try { integrity = snapshot.pragma("quick_check", { simple: true }); }
-      finally { snapshot.close(); }
-      if (integrity !== "ok") throw new Error(`Extracted SQLite quick_check failed: ${integrity}`);
+      verifyBackupDirectory(extractDir);
     } catch (err) {
       fs.rmSync(extractDir, { recursive: true, force: true });
       throw err;

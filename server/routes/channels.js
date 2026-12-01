@@ -7,7 +7,7 @@ module.exports = function channelsRoutes(appState) {
     isResolvedChannel,
     removeChannelEverywhere,
     moveChannels,
-    saveData,
+    commitSubscriptionChange,
     CHANNEL_ID_RE,
     refreshableChannelIds,
   } = require("../lib/data");
@@ -147,44 +147,14 @@ module.exports = function channelsRoutes(appState) {
     } catch (err) {
       return res.status(400).json({ error: err.message });
     }
-    const handle = await acquireLockWhenIdle(appState);
+    let handle;
     try {
+      handle = await acquireLockWhenIdle(appState);
       subscribed(ids);
-      const originalData = structuredClone(appState.data);
       const nextData = structuredClone(appState.data);
       let removedMemberships = 0;
       for (const id of ids) removedMemberships += removeChannelEverywhere(nextData, id);
-      try {
-        saveData(appState.dataDir, nextData);
-      } catch (err) {
-        err.httpStatus = 500;
-        throw err;
-      }
-      appState.data = nextData;
-      try {
-        appState.db.removeChannels(ids);
-      } catch (dbError) {
-        try {
-          saveData(appState.dataDir, originalData);
-          appState.data = originalData;
-        } catch (recoveryError) {
-          // The replacement tree remains the last successful durable save,
-          // so memory must continue to describe it for explicit recovery.
-          appState.data = nextData;
-          const err = new Error(
-            `Channel deletion database cleanup failed (${dbError.message}); ` +
-              `subscription recovery also failed (${recoveryError.message}). ` +
-              "The saved subscription removal remains active and requires recovery.",
-          );
-          err.httpStatus = 500;
-          throw err;
-        }
-        const err = new Error(
-          `Channel deletion database cleanup failed; subscription changes were rolled back: ${dbError.message}`,
-        );
-        err.httpStatus = 500;
-        throw err;
-      }
+      commitSubscriptionChange(appState, nextData, () => appState.db.removeChannels(ids));
       return res.json({ ok: true, removedChannels: ids.length, removedMemberships });
     } catch (err) {
       return res.status(err.httpStatus || err.status || 400).json({ error: err.message });
@@ -204,8 +174,9 @@ module.exports = function channelsRoutes(appState) {
     } catch (err) {
       return res.status(400).json({ error: err.message });
     }
-    const handle = await acquireLockWhenIdle(appState);
+    let handle;
     try {
+      handle = await acquireLockWhenIdle(appState);
       const nextData = structuredClone(appState.data);
       const result = moveChannels(
         nextData,
@@ -213,13 +184,7 @@ module.exports = function channelsRoutes(appState) {
         req.body.destinationFolderId,
         ids,
       );
-      try {
-        saveData(appState.dataDir, nextData);
-      } catch (err) {
-        err.httpStatus = 500;
-        throw err;
-      }
-      appState.data = nextData;
+      commitSubscriptionChange(appState, nextData);
       return res.json({
         ok: true,
         moved: result.moved.length,
@@ -235,7 +200,7 @@ module.exports = function channelsRoutes(appState) {
   });
 
   router.get("/", (req, res) => {
-    seedSubscribedChannels();
+    if (!appState.recoveryRequired) seedSubscribedChannels();
     const details = subscriptionDetails();
     const refreshable = refreshableChannelIds(appState.data);
     const status = ["all", "stale", "error"].includes(req.query.status)
@@ -288,17 +253,18 @@ module.exports = function channelsRoutes(appState) {
     if (!CHANNEL_ID_RE.test(req.params.channelId)) {
       return res.status(400).json({ error: "Invalid YouTube channel ID" });
     }
-    const handle = await acquireLockWhenIdle(appState);
+    let handle;
     try {
-      const removedMemberships = removeChannelEverywhere(appState.data, req.params.channelId);
+      handle = await acquireLockWhenIdle(appState);
+      const nextData = structuredClone(appState.data);
+      const removedMemberships = removeChannelEverywhere(nextData, req.params.channelId);
       if (!removedMemberships) {
         return res.status(404).json({ error: "Channel is not subscribed" });
       }
-      saveData(appState.dataDir, appState.data);
-      appState.db.removeChannel(req.params.channelId);
+      commitSubscriptionChange(appState, nextData, () => appState.db.removeChannel(req.params.channelId));
       res.json({ ok: true, removedMemberships });
     } catch (err) {
-      res.status(400).json({ error: err.message });
+      res.status(err.httpStatus || err.status || 400).json({ error: err.message });
     } finally {
       releaseLock(appState, handle);
     }

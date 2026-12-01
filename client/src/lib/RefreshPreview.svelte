@@ -3,7 +3,7 @@
   import ModalShell from "./ModalShell.svelte";
   import { activeFolder, error, refreshFolder, refreshing, showRefreshPreview, toast } from "../stores/feed.js";
   import { formatReason, loadRefreshPreview } from "../stores/operations.js";
-  import { rssFallbackSuffix } from "./refresh-report.js";
+  import { rssFallbackSuffix, shortsStatusSuffix } from "./refresh-report.js";
   let preview = null;
   let loading = true;
   let localError = "";
@@ -24,8 +24,8 @@
         ? ` · ${result.reloadFailures} view reload${result.reloadFailures === 1 ? "" : "s"} failed`
         : "";
       toast.set({
-        message: `${result.new_videos || 0} new videos · ${result.checked || 0} checked · ${result.skipped || 0} skipped · ${failures} errors · ${result.api_units || 0} API units · ${result.daily_remaining ?? "?"} left${rssFallbackSuffix(result)}${reloadWarning}`,
-        type: failures || result.reloadFailures ? "warning" : result.new_videos ? "success" : "info", durationMs: 10_000,
+        message: `${result.new_videos || 0} new videos · ${result.checked || 0} checked · ${result.skipped || 0} skipped · ${failures} errors · ${result.api_units || 0} API units · ${result.daily_remaining ?? "?"} left${rssFallbackSuffix(result)}${shortsStatusSuffix(result)}${reloadWarning}`,
+        type: failures || result.classification_unknown || result.reloadFailures ? "warning" : result.new_videos ? "success" : "info", durationMs: 10_000,
       });
       close();
     } catch (err) { localError = err.message; error.set(err.message); }

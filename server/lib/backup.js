@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const Database = require("better-sqlite3");
+const Db = require("./db");
 const { normalizeTubeDataDetailed } = require("./data");
 
 // Format a Date as YYYY-MM-DD in local time (container TZ).
@@ -71,6 +72,17 @@ function verifyBackupDirectory(directory) {
   try {
     snapshot = new Database(databasePath, { readonly: true, fileMustExist: true });
     snapshot.pragma("query_only = ON");
+    const version = snapshot.pragma("user_version", { simple: true });
+    if (version < 1 || version > Db.SCHEMA_VERSION) {
+      throw new Error(`Unsupported WadsTube database schema version ${version}`);
+    }
+    const tables = new Set(snapshot.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").pluck().all());
+    const required = ["channels", "videos"];
+    if (version >= 3) required.push("video_state");
+    if (version >= 5) required.push("api_usage", "refresh_runs");
+    if (version >= 10) required.push("app_settings");
+    const missing = required.filter((name) => !tables.has(name));
+    if (missing.length) throw new Error(`Missing WadsTube tables: ${missing.join(", ")}`);
     quickCheck = snapshot.pragma("quick_check", { simple: true });
   } catch (err) {
     throw new Error(`wadstube.db verification failed: ${err.message}`);

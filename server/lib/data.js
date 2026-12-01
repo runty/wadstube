@@ -5,6 +5,7 @@ const { migrate } = require("./migrate");
 
 const MAX_FOLDER_DEPTH = 4;
 const CHANNEL_ID_RE = /^UC[A-Za-z0-9_-]{22}$/;
+const SUBSCRIPTION_RECOVERY_FILE = "tube.json.pending-recovery";
 
 // Recursively coerce a (possibly user-supplied) folder tree into the shape
 // the rest of the server expects: every folder has channels[] + children[],
@@ -151,34 +152,46 @@ function loadData(dataDir) {
   }
 
   const tubePath = path.join(dataDir, "tube.json");
-
-  if (fs.existsSync(tubePath)) {
-    console.log(`Loading data from: ${tubePath}`);
-    try {
-      const rawText = fs.readFileSync(tubePath, "utf-8");
-      const raw = JSON.parse(rawText);
-      const normalized = normalizeTubeDataDetailed(raw);
-      const normalizedText = JSON.stringify(normalized.data, null, 2);
-      if (normalizedText !== JSON.stringify(raw, null, 2)) {
-        const backup = tubePath + ".pre-normalize." + Date.now();
-        fs.copyFileSync(tubePath, backup);
-        saveData(dataDir, normalized.data);
-        console.log(
-          `Persisted tube.json normalization (${normalized.report.repairs.length} repair(s), ` +
-            `${normalized.report.losses.length} loss warning(s)); original saved to ${backup}`,
-        );
-      }
-      return normalized.data;
-    } catch (err) {
-      console.error(`Failed to parse ${tubePath}: ${err.message}`);
-      const backup = tubePath + ".corrupt." + Date.now();
-      fs.renameSync(tubePath, backup);
-      console.error(`Moved corrupt file to ${backup}, re-migrating...`);
+  const recoveryHint = `Recover ${tubePath} from a known-good backup in ${path.join(dataDir, "backups")} before restarting.`;
+  const pendingRecovery = path.join(dataDir, SUBSCRIPTION_RECOVERY_FILE);
+  if (fs.existsSync(pendingRecovery)) {
+    throw new Error(`Interrupted subscription update. Review ${tubePath}, ${pendingRecovery} (the previous library), and wadstube.db before clearing the recovery file and restarting.`);
+  }
+  let rawText;
+  try {
+    rawText = fs.readFileSync(tubePath, "utf8");
+  } catch (err) {
+    if (err.code !== "ENOENT") throw new Error(`Cannot read ${tubePath}: ${err.message}. ${recoveryHint}`);
+  }
+  if (rawText !== undefined) {
+    let raw;
+    try { raw = JSON.parse(rawText); }
+    catch (err) { throw new Error(`Cannot parse ${tubePath}: ${err.message}. ${recoveryHint}`); }
+    if (!Array.isArray(raw?.folders) || (raw.version !== undefined && raw.version !== 1)) {
+      throw new Error(`Invalid library in ${tubePath}. ${recoveryHint}`);
     }
+    const normalized = normalizeTubeDataDetailed(raw);
+    if (normalized.report.losses.length) {
+      throw new Error(`Cannot load ${tubePath}: ${normalized.report.losses[0]}. ${recoveryHint}`);
+    }
+    if (JSON.stringify(normalized.data) !== JSON.stringify(raw)) {
+      const backup = tubePath + ".pre-normalize." + Date.now();
+      fs.copyFileSync(tubePath, backup);
+      saveData(dataDir, normalized.data);
+      console.log(`Persisted tube.json normalization; original saved to ${backup}`);
+    }
+    return normalized.data;
+  }
+
+  const files = fs.readdirSync(dataDir);
+  if (files.some((name) => /^wadstube\.db(?:$|-)/.test(name) ||
+      /^tube\.json\.(?:corrupt|pre-normalize)\./.test(name) ||
+      name.startsWith("pre-restore-") || name === "backups" || name === "tube.json.tmp")) {
+    throw new Error(`Missing ${tubePath} in an existing library. ${recoveryHint}`);
   }
 
   // Check for PocketTube JSON to migrate
-  const pocketTubeFiles = fs.readdirSync(dataDir)
+  const pocketTubeFiles = files
     .filter((f) => f.startsWith("youtube_subscription_manager_") && f.endsWith(".json"));
 
   if (pocketTubeFiles.length > 0) {
@@ -189,7 +202,7 @@ function loadData(dataDir) {
   // Fresh install — start empty
   console.log("Starting with empty data (no tube.json or PocketTube JSON found)");
   const emptyData = { version: 1, folders: [] };
-  fs.writeFileSync(tubePath, JSON.stringify(emptyData, null, 2), "utf-8");
+  saveData(dataDir, emptyData);
   return emptyData;
 }
 
@@ -204,6 +217,50 @@ function saveData(dataDir, data) {
     try { fs.unlinkSync(tmpPath); } catch {}
     throw err;
   }
+}
+
+// The optional database update must be synchronous and atomic. Keep the
+// previous subscriptions available across a crash or a failed rollback.
+function commitSubscriptionChange(appState, nextData, updateDatabase) {
+  if (appState.recoveryRequired) {
+    throw Object.assign(new Error("Subscription recovery required before further changes"), { status: 503 });
+  }
+  const { dataDir, data: previous } = appState;
+  const recoveryPath = path.join(dataDir, SUBSCRIPTION_RECOVERY_FILE);
+  let recoveryCreated = false;
+  let saved = false;
+  const clearRecovery = () => {
+    if (recoveryCreated) fs.unlinkSync(recoveryPath);
+  };
+  const requireRecovery = (err) => {
+    appState.recoveryRequired = SUBSCRIPTION_RECOVERY_FILE;
+    return Object.assign(new Error(`Subscription recovery required. Review ${recoveryPath}: ${err.message}`, { cause: err }), { httpStatus: 500 });
+  };
+  try {
+    if (updateDatabase) {
+      const fd = fs.openSync(recoveryPath, "wx");
+      recoveryCreated = true;
+      try { fs.writeFileSync(fd, JSON.stringify(previous, null, 2)); }
+      finally { fs.closeSync(fd); }
+    }
+    saveData(dataDir, nextData);
+    saved = true;
+    updateDatabase?.();
+  } catch (err) {
+    try {
+      if (saved) saveData(dataDir, previous);
+      clearRecovery();
+    } catch (recoveryError) {
+      throw requireRecovery(recoveryError);
+    }
+    if (!recoveryCreated && err.code === "EEXIST" && fs.existsSync(recoveryPath)) throw requireRecovery(err);
+    if (saved) err.message = `Database update failed; subscription changes were rolled back: ${err.message}`;
+    err.httpStatus = 500;
+    throw err;
+  }
+  appState.data = nextData;
+  try { clearRecovery(); }
+  catch (err) { throw requireRecovery(err); }
 }
 
 // --- Query functions ---
@@ -625,6 +682,7 @@ function allReferencedChannelIds(data) {
 }
 
 module.exports = {
+  commitSubscriptionChange,
   refreshMemberships,
   refreshableChannelIds,
   loadData,

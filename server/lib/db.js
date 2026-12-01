@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS refresh_runs (
   api_by_endpoint TEXT NOT NULL DEFAULT '{}',
   rss_requests INTEGER NOT NULL DEFAULT 0,
   shorts_probes INTEGER NOT NULL DEFAULT 0,
+  shorts_probe_failures TEXT NOT NULL DEFAULT '{}',
   daily_remaining INTEGER,
   pending_unknown_total INTEGER NOT NULL DEFAULT 0,
   pending_unknown_due INTEGER NOT NULL DEFAULT 0,
@@ -102,6 +103,7 @@ CREATE INDEX IF NOT EXISTS idx_videos_published
 `;
 
 class Db {
+  static SCHEMA_VERSION = 13;
   constructor(dbFile) {
     this.dbFile = dbFile;
     this.db = new Database(dbFile);
@@ -251,9 +253,10 @@ class Db {
           CREATE INDEX IF NOT EXISTS idx_videos_metadata_age ON videos(julianday(COALESCE(metadata_observed_at, created_at)));
         `);
       },
+      () => addColumn("refresh_runs", "shorts_probe_failures", "TEXT NOT NULL DEFAULT '{}'"),
     ];
     let version = this.db.pragma("user_version", { simple: true });
-    if (version > migrations.length) throw new Error(`Database schema ${version} is newer than this app supports`);
+    if (version > Db.SCHEMA_VERSION) throw new Error(`Database schema ${version} is newer than this app supports`);
     while (version < migrations.length) {
       const next = version + 1;
       this.db.transaction(() => {
@@ -403,18 +406,12 @@ class Db {
         WHERE video_id = ?
       `),
       listPrunableVideos: this.db.prepare(`
-        SELECT video_id FROM videos
-        WHERE channel_id = ?
-          AND video_id NOT IN (
-            SELECT video_id FROM videos
-            WHERE channel_id = ? AND short_status != 'short'
-            ORDER BY published DESC, video_id DESC LIMIT ?
-          )
-          AND video_id NOT IN (
-            SELECT video_id FROM videos
-            WHERE channel_id = ? AND short_status = 'short'
-            ORDER BY published DESC, video_id DESC LIMIT ?
-          )
+        SELECT video_id FROM (
+          SELECT video_id, ROW_NUMBER() OVER (
+            PARTITION BY short_status ORDER BY published DESC, video_id DESC
+          ) AS position
+          FROM videos WHERE channel_id = ?
+        ) WHERE position > ?
       `),
       deleteVideo: this.db.prepare(`DELETE FROM videos WHERE video_id = ?`),
       deleteChannelVideos: this.db.prepare(
@@ -440,7 +437,7 @@ class Db {
         FROM (
           SELECT
             COUNT(*) AS total_videos,
-            COUNT(CASE WHEN short_status != 'short' THEN 1 END) AS videos,
+            COUNT(CASE WHEN short_status = 'long' THEN 1 END) AS videos,
             COUNT(CASE WHEN short_status = 'short' THEN 1 END) AS shorts,
             COUNT(CASE WHEN highlight_reason IS NOT NULL THEN 1 END) AS return_videos,
             COUNT(CASE WHEN short_status = 'unknown' THEN 1 END) AS unknown_videos
@@ -717,13 +714,11 @@ class Db {
   }
 
   pruneChannel(channelId, keep = 50) {
-    // Keep the requested number of visible videos independently from a
-    // bounded cache of known Shorts. Unknown rows remain visible and are
-    // retried by the refresh pipeline until classification succeeds.
+    // Keep separate caps so a burst of inconclusive probes cannot evict
+    // confirmed long-form videos while it waits for a retry.
+    if (keep < 0) return; // Preserve SQLite's unlimited LIMIT convention.
     const tx = this.db.transaction(() => {
-      const rows = this.stmts.listPrunableVideos.all(
-        channelId, channelId, keep, channelId, keep,
-      );
+      const rows = this.stmts.listPrunableVideos.all(channelId, keep);
       for (const row of rows) {
         this.stmts.deleteVideo.run(row.video_id);
       }
@@ -753,7 +748,7 @@ class Db {
   // rows), and a hard limit.
   _videoWhere({ channelIds, channelId, q, before, beforeId, beforeFavorite,
     beforeReturning, view, favorites, sort } = {}, { pagination = true } = {}) {
-    const wheres = ["v.short_status != 'short'"];
+    const wheres = ["v.short_status = 'long'"];
     const params = [];
 
     if (Array.isArray(channelIds) && channelIds.length) {
@@ -807,7 +802,7 @@ class Db {
     return { wheres, params };
   }
 
-  queryVideos(options = {}) {
+  queryVideos(options = {}, { lookAhead = false } = {}) {
     const { limit, favorites, sort } = options;
     const { wheres, params } = this._videoWhere(options);
 
@@ -831,7 +826,7 @@ class Db {
                 v.published ${sort === "oldest" ? "ASC" : "DESC"},
                 v.video_id ${sort === "oldest" ? "ASC" : "DESC"}
        LIMIT ?`;
-    params.push(capped);
+    params.push(capped + Number(lookAhead));
 
     return this.db.prepare(sql).all(...params).map(shape);
   }
@@ -864,7 +859,7 @@ class Db {
       SELECT v.channel_id, COUNT(*) AS unread
       FROM videos v
       LEFT JOIN video_state s ON s.video_id = v.video_id
-      WHERE v.short_status != 'short'
+      WHERE v.short_status = 'long'
         AND s.watched_at IS NULL
         AND s.hidden_at IS NULL
       GROUP BY v.channel_id
@@ -984,7 +979,7 @@ class Db {
         api_calls = ?, api_units = ?, api_by_endpoint = ?, rss_requests = ?,
         shorts_probes = ?, daily_remaining = ?, pending_unknown_total = ?,
         pending_unknown_due = ?, pending_reclassified = ?, requested_mode = ?,
-        effective_mode = ?, rss_fallbacks = ?, fallback_reason = ?, error = ?
+        effective_mode = ?, rss_fallbacks = ?, fallback_reason = ?, shorts_probe_failures = ?, error = ?
       WHERE id = ?
     `).run(
       new Date().toISOString(), status, summary.checked || 0, summary.skipped || 0,
@@ -999,6 +994,7 @@ class Db {
       metrics.effective_mode || metrics.mode,
       metrics.rss_fallbacks || 0,
       metrics.fallback_reason || null,
+      JSON.stringify(metrics.shorts_probe_failures || {}),
       error, id,
     );
     this.pruneRefreshRuns();
@@ -1026,6 +1022,7 @@ class Db {
     `).all(Math.min(Math.max(Number(limit) || 20, 1), 100)).map((row) => ({
       ...row,
       api_by_endpoint: (() => { try { return JSON.parse(row.api_by_endpoint); } catch { return {}; } })(),
+      shorts_probe_failures: JSON.parse(row.shorts_probe_failures),
     }));
   }
 
