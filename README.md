@@ -640,7 +640,7 @@ error (red), info (neutral).
 
 1. Stage 1 (`client-build`): installs Svelte deps, runs `vite build`, emits
    `client/dist/`.
-2. Stage 2 (runtime): Alpine Node 22; temporarily installs `python3 make g++` so
+2. Stage 2 (runtime): Alpine Node 26 LTS. It temporarily installs `python3 make g++` so
    `better-sqlite3` can compile for musl, then removes them. Includes `wget` and
    `tzdata`; `TZ=America/Los_Angeles` is baked in so the nightly backup
    scheduler fires at 1 am Pacific regardless of host timezone.
