@@ -1,0 +1,42 @@
+name: WadsTube CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            client/package-lock.json
+      - name: Install and test server
+        working-directory: server
+        run: |
+          npm ci
+          npm test
+      - name: Install, test, and build client
+        working-directory: client
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - name: Test desktop, phone, and Chrome companion
+        working-directory: client
+        run: |
+          npm exec -- playwright install --with-deps chromium --no-shell
+          export BROWSER_EXECUTABLE="$(node -p 'require("playwright").chromium.executablePath()')"
+          npm run test:browser
