@@ -461,7 +461,7 @@ export function listReturnsForScope(scope, limit = 5000) {
   return getReturns(scope, limit);
 }
 
-async function reloadCurrentVideosAndReturns() {
+export async function reloadCurrentVideosAndReturns() {
   const scope = snapshotCurrentScope();
   const results = await Promise.allSettled([
     loadVideos(scope.folder, {

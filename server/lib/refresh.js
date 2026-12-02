@@ -161,6 +161,7 @@ async function refreshChannels(db, channelIds, opts = {}, onEvent = null) {
       fallback_reason: metrics.fallback_reason,
       shorts_probes: metrics.shorts_probes,
       shorts_probe_failures: metrics.shorts_probe_failures || {},
+      shorts_probe_diagnostics: metrics.shorts_probe_diagnostics || {},
       daily_remaining: dailyRemaining,
       quota: quotaStatus,
     };

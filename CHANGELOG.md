@@ -91,3 +91,12 @@
 - Added smart refresh scheduling, return-upload highlighting and ordering,
   favorites, channel health deletion/retry actions, quota reporting, and the
   WadsTube logo.
+
+## Library discovery and playback
+
+- Added Channel Surf, drawing up to five unwatched long-form videos from distinct channels in the selected folder, channel, search, and favorites scope.
+- Added Since my last visit with one card per channel, expandable arrivals, and channel pagination. The shared visit baseline starts when the app opens. New arrivals use their first cache observation date.
+- Added a shared queue with move-first and remove controls, optional YouTube playback, ten-second progress saves, resume across devices, and automatic next-video playback. Completed playback marks watched. Playback session tokens reject stale device writes.
+- Queue positions survive metadata expiry. Expired or hidden videos are unavailable for playback until visible metadata returns. Explicit channel deletion removes its playback state.
+- Added Shorts transport error codes, peak concurrent checks, and attempt/failure counts by concurrency at probe start. These reports are collected during manual refreshes.
+- Schema 14 adds playback state and probe diagnostics. A verified matching schema-13 backup is required before production activation. Code rollback requires restoring the matching pair.

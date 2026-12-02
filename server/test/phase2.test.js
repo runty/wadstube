@@ -70,7 +70,7 @@ test("v11 migration preserves reader state and adds return acknowledgement", (t)
 
   const db = new Db(file);
   t.after(() => db.close());
-  assert.equal(db.db.pragma("user_version", { simple: true }), 13);
+  assert.equal(db.db.pragma("user_version", { simple: true }), 14);
   assert.equal(
     db.db.prepare("SELECT watched_at FROM video_state WHERE video_id = ?")
       .get("valid-video").watched_at !== null,

@@ -4,7 +4,7 @@ WadsTube has two supported release paths: portable Docker Compose and the
 maintainer's native NixOS service on `shrimp`. Both preserve application state
 outside the immutable application build.
 
-## Startup recovery and schema 13
+## Startup recovery and schema 14
 
 If startup reports a damaged or missing `tube.json` in an existing library,
 preserve the data directory and recover the subscription file from a verified
@@ -13,9 +13,10 @@ backup before restarting. Startup checks the file before opening SQLite. If
 an interrupted edit. Compare it with the live file and database or recover a
 verified pair before clearing the marker.
 
-Schema 13 adds Shorts probe failure totals to refresh reports. Take a verified
-matching backup before upgrading. A schema-12 binary requires its matching
-pre-upgrade pair for rollback.
+Schema 14 adds shared queue/playback state and detailed Shorts probe diagnostics.
+Take a verified matching backup before upgrading. A schema-13 binary requires
+its matching pre-upgrade pair for rollback. Trial-migrate an extracted copy of
+the backup and verify integrity and reader-state counts before activation.
 
 ## Migration 12: first-upgrade and rollback warning
 

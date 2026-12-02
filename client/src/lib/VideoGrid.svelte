@@ -24,6 +24,14 @@
     error,
   } from "../stores/feed.js";
 
+  import Discovery from "./Discovery.svelte";
+  import { queueOpen } from "../stores/library.js";
+  let discovery;
+  let discoveryScope;
+  function discover(mode) {
+    discoveryScope = { folder: $activeFolder, channel: $activeChannelId, q: $searchQuery, favorites: $favoritesOnly };
+    discovery = mode;
+  }
   const emptyImage = "/wads.png";
   const DEBOUNCE_MS = 250;
 
@@ -142,6 +150,12 @@
 </script>
 
 <div class="grid-wrapper">
+  <nav class="library-actions" aria-label="Explore your library">
+    <button on:click={() => discover("surf")}>Channel Surf</button>
+    <button on:click={() => discover("recent")}>Since my last visit</button>
+    <button on:click={() => queueOpen.set(true)}>Your queue</button>
+  </nav>
+  {#if discovery}<Discovery mode={discovery} scope={discoveryScope} onClose={() => discovery = null} />{/if}
   <section class="feed-toolbar" aria-label="Feed display options">
       <select class="view-select" aria-label="Show videos" bind:value={$viewFilter}>
         <option value="all">All</option>
@@ -213,6 +227,8 @@
 </div>
 
 <style>
+  .library-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .library-actions button { min-height: 44px; padding: 8px 12px; background: var(--button); color: var(--accent-text); border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
   .grid-wrapper {
     padding: 16px max(24px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
   }

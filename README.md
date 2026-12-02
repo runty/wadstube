@@ -21,6 +21,33 @@ maintainer's Shrimp instance is packaged natively by NixOS.
 - [Client development](client/README.md) — frontend development and validation
 - [Review](review.md) — dated findings, implementation status and remaining checks
 
+## Library discovery and playback
+
+The feed toolbar offers **Channel Surf**, **Since my last visit**, and **Your queue**.
+Channel Surf deals up to five unwatched confirmed long-form videos from distinct
+channels in the captured folder, channel, search and favorites selection.
+Since my last visit groups unwatched arrivals by channel, with expandable videos
+and more-channel pagination. Its shared baseline advances when the app opens.
+The first visit establishes the baseline. Arrivals use the video's first cache
+observation date.
+
+Use **Add to queue** on a card to save a video on the server. The queue is shared
+across devices and supports move-first, removal, and optional embedded YouTube
+playback. Progress saves every ten seconds, on pause, on closing the player, and
+when the page becomes hidden. Open the queue on another device and press Play
+to resume. The latest playback session owns progress writes. Playback ending
+marks watched, removes the entry, and advances to the next available video.
+Browser autoplay settings can require pressing Play in the embedded player.
+
+Cached metadata still expires after 30 days. Queue membership and saved progress
+survive expiry, and unavailable entries can be removed. Their cards become
+playable again after a manual refresh re-observes them. Explicit channel deletion
+clears that channel's saved playback state. Discovery and queue reads use local
+SQLite. Pressing Play loads the YouTube embedded player.
+
+Refresh reports include transport error codes, peak simultaneous Shorts checks,
+and attempt/failure counts grouped by concurrency at probe start.
+
 ## What's new in 2.2
 
 - Phone and tablet layouts now use the full dynamic viewport. Search remains

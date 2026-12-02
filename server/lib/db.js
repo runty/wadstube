@@ -103,7 +103,7 @@ CREATE INDEX IF NOT EXISTS idx_videos_published
 `;
 
 class Db {
-  static SCHEMA_VERSION = 13;
+  static SCHEMA_VERSION = 14;
   constructor(dbFile) {
     this.dbFile = dbFile;
     this.db = new Database(dbFile);
@@ -254,6 +254,14 @@ class Db {
         `);
       },
       () => addColumn("refresh_runs", "shorts_probe_failures", "TEXT NOT NULL DEFAULT '{}'"),
+      () => {
+        this.db.exec(`CREATE TABLE IF NOT EXISTS playback (
+          video_id TEXT PRIMARY KEY, channel_id TEXT NOT NULL,
+          queued_at INTEGER, position_seconds REAL NOT NULL DEFAULT 0,
+          session_token TEXT, updated_at TEXT NOT NULL
+        ); CREATE INDEX IF NOT EXISTS idx_playback_channel ON playback(channel_id);`);
+        addColumn("refresh_runs", "shorts_probe_diagnostics", "TEXT NOT NULL DEFAULT '{}'");
+      },
     ];
     let version = this.db.pragma("user_version", { simple: true });
     if (version > Db.SCHEMA_VERSION) throw new Error(`Database schema ${version} is newer than this app supports`);
@@ -747,13 +755,21 @@ class Db {
   // for the next page — both needed so ties on `published` don't skip
   // rows), and a hard limit.
   _videoWhere({ channelIds, channelId, q, before, beforeId, beforeFavorite,
-    beforeReturning, view, favorites, sort } = {}, { pagination = true } = {}) {
+    beforeReturning, view, favorites, sort, videoIds, createdSince } = {}, { pagination = true } = {}) {
     const wheres = ["v.short_status = 'long'"];
     const params = [];
 
     if (Array.isArray(channelIds) && channelIds.length) {
       wheres.push(`v.channel_id IN (${channelIds.map(() => "?").join(",")})`);
       params.push(...channelIds);
+    }
+    if (Array.isArray(videoIds)) {
+      wheres.push(videoIds.length ? `v.video_id IN (${videoIds.map(() => "?").join(",")})` : "0");
+      params.push(...videoIds);
+    }
+    if (createdSince) {
+      wheres.push("v.created_at > ?");
+      params.push(createdSince);
     }
     if (channelId) {
       wheres.push("v.channel_id = ?");
@@ -979,7 +995,7 @@ class Db {
         api_calls = ?, api_units = ?, api_by_endpoint = ?, rss_requests = ?,
         shorts_probes = ?, daily_remaining = ?, pending_unknown_total = ?,
         pending_unknown_due = ?, pending_reclassified = ?, requested_mode = ?,
-        effective_mode = ?, rss_fallbacks = ?, fallback_reason = ?, shorts_probe_failures = ?, error = ?
+        effective_mode = ?, rss_fallbacks = ?, fallback_reason = ?, shorts_probe_failures = ?, shorts_probe_diagnostics = ?, error = ?
       WHERE id = ?
     `).run(
       new Date().toISOString(), status, summary.checked || 0, summary.skipped || 0,
@@ -995,6 +1011,7 @@ class Db {
       metrics.rss_fallbacks || 0,
       metrics.fallback_reason || null,
       JSON.stringify(metrics.shorts_probe_failures || {}),
+      JSON.stringify(metrics.shorts_probe_diagnostics || {}),
       error, id,
     );
     this.pruneRefreshRuns();
@@ -1023,6 +1040,7 @@ class Db {
       ...row,
       api_by_endpoint: (() => { try { return JSON.parse(row.api_by_endpoint); } catch { return {}; } })(),
       shorts_probe_failures: JSON.parse(row.shorts_probe_failures),
+      shorts_probe_diagnostics: JSON.parse(row.shorts_probe_diagnostics),
     }));
   }
 
@@ -1049,6 +1067,7 @@ class Db {
   // Remove a single channel and its videos.
   removeChannel(channelId) {
     const tx = this.db.transaction(() => {
+      this.db.prepare("DELETE FROM playback WHERE channel_id = ?").run(channelId);
       this.stmts.deleteChannelVideoState.run(channelId);
       this.stmts.deleteChannelVideos.run(channelId);
       this.stmts.deleteChannel.run(channelId);
@@ -1060,6 +1079,7 @@ class Db {
     const unique = [...new Set(channelIds)];
     const tx = this.db.transaction(() => {
       for (const id of unique) {
+        this.db.prepare("DELETE FROM playback WHERE channel_id = ?").run(id);
         this.stmts.deleteChannelVideoState.run(id);
         this.stmts.deleteChannelVideos.run(id);
         this.stmts.deleteChannel.run(id);
@@ -1079,6 +1099,7 @@ class Db {
     if (!stale.length) return 0;
     const tx = this.db.transaction(() => {
       for (const id of stale) {
+        this.db.prepare("DELETE FROM playback WHERE channel_id = ?").run(id);
         this.stmts.deleteChannelVideoState.run(id);
         this.stmts.deleteChannelVideos.run(id);
         this.stmts.deleteChannel.run(id);

@@ -1,6 +1,8 @@
 <script>
   import { onMount } from "svelte";
   import { startRefreshRecovery, refreshRecovery } from "./stores/feed.js";
+  import PlaybackQueue from "./lib/PlaybackQueue.svelte";
+  import { queueOpen, startVisit } from "./stores/library.js";
   import Header from "./lib/Header.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
   import VideoGrid from "./lib/VideoGrid.svelte";
@@ -15,6 +17,7 @@
   if (typeof window !== "undefined") initializeUrlState();
 
   onMount(() => {
+    startVisit().catch(err => error.set(err.message));
     const stopUrlSync = startUrlSync();
     const stopRecovery = startRefreshRecovery();
     loadFolders().catch(() => error.set("Failed to load folders. Is the server running?"));
@@ -45,6 +48,7 @@
   {#if $showOperations}
     <OperationsPanel />
   {/if}
+  {#if $queueOpen}<PlaybackQueue />{/if}
   <Toast />
   <RefreshProgress />
 </div>

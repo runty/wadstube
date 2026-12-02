@@ -81,6 +81,7 @@ function verifyBackupDirectory(directory) {
     if (version >= 3) required.push("video_state");
     if (version >= 5) required.push("api_usage", "refresh_runs");
     if (version >= 10) required.push("app_settings");
+    if (version >= 14) required.push("playback");
     const missing = required.filter((name) => !tables.has(name));
     if (missing.length) throw new Error(`Missing WadsTube tables: ${missing.join(", ")}`);
     quickCheck = snapshot.pragma("quick_check", { simple: true });

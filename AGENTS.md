@@ -204,7 +204,7 @@ cd client && npm run dev
 Load and restore normalize missing arrays, cap folder depth at four, require
 resolved IDs matching `^UC[A-Za-z0-9_-]{22}$`, and strip prototype keys.
 
-`wadstube.db` uses WAL mode and additive migrations through `user_version` 13.
+`wadstube.db` uses WAL mode and additive migrations through `user_version` 14.
 Core tables are:
 
 - `channels` — title, RSS hints, favorite, attempts/successes, latest upload,
@@ -222,6 +222,9 @@ Core tables are:
 
 Migration 12 adds provenance/observation dates and reader-state channel association.
 Migration 13 stores aggregate reasons for inconclusive Shorts checks per refresh run.
+Migration 14 adds `playback` queue/progress state and Shorts concurrency diagnostics.
+`server/routes/library.js` owns local discovery, visit baseline, queue, and session-guarded progress.
+Playback state outlives metadata expiry and is removed on explicit channel deletion.
 Do not rerun migration 11's old orphan-state cleanup: expired videos now have
 intentional retained reader state. Do not rewrite or renumber prior migrations.
 Shorts remain stored for deduplication but are filtered from normal reads.

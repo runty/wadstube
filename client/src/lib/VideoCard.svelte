@@ -2,11 +2,19 @@
   import { setVideoState, acknowledgeReturnVideos, toast, error } from "../stores/feed.js";
   import { shareVideo } from "./share.js";
   import { frameEnabled, checkFrame, playOnFrame } from "../stores/frame.js";
+  import { addToQueue } from "../stores/library.js";
   import Icon from "./Icon.svelte";
   export let video;
   const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
   checkFrame();
 
+  let queueBusy = false;
+  async function enqueue() {
+    queueBusy = true;
+    try { await addToQueue(video.video_id); toast.set({ message: "Added to queue", type: "success" }); }
+    catch (err) { error.set(err.message); }
+    finally { queueBusy = false; }
+  }
   let sendingToFrame = false;
   async function sendToFrame() {
     sendingToFrame = true;
@@ -76,6 +84,7 @@
     <div class="card-meta"><time datetime={video.published}>{formatDate(video.published)}</time></div>
     <!-- Icon-only actions: the label is the accessible name and the hover/focus tooltip. -->
     <div class="actions" aria-label={`Actions for ${video.title}`}>
+      <button class="queue-action" disabled={queueBusy} on:click={enqueue} aria-label="Add to queue" data-tip="Add to queue">+</button>
       <button on:click={() => update({ watched: !video.watched }, video.watched ? "Marked unread" : "Marked watched")}
         aria-pressed={video.watched} aria-label={video.watched ? "Unread" : "Watched"} data-tip={video.watched ? "Mark unread" : "Mark watched"}>
         <Icon name={video.watched ? "unread" : "watched"} /></button>

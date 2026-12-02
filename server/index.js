@@ -157,6 +157,7 @@ app.use(
 );
 
 app.use("/api/folders", require("./routes/folders")(appState));
+app.use("/api/library", require("./routes/library")(appState));
 app.use("/api/videos", require("./routes/videos")(appState));
 app.use("/api/channels", require("./routes/channels")(appState));
 app.use("/api/refresh", require("./routes/refresh")(appState));

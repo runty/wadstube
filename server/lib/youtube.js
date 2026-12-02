@@ -94,7 +94,17 @@ async function youtubeApiRequest(apiKey, resource, params, action, context = {})
 // Free Shorts detection via HEAD request to the /shorts/ URL. A transient or
 // unexpected response remains unknown so a later refresh can retry it.
 async function checkIsShort(videoId, metrics = null) {
+  const diagnostics = metrics ? (metrics.shorts_probe_diagnostics ||= { peak: 0, attempts: {}, failures: {} }) : null;
+  if (metrics) metrics.shorts_active = (metrics.shorts_active || 0) + 1;
+  const active = metrics?.shorts_active || 1;
+  if (diagnostics) diagnostics.peak = Math.max(diagnostics.peak, active);
+  const band = active <= 5 ? "1–5" : active <= 20 ? "6–20" : active <= 50 ? "21–50" : "51+";
+  if (diagnostics) diagnostics.attempts[band] = (diagnostics.attempts[band] || 0) + 1;
   function inconclusive(reason) {
+    if (diagnostics) {
+      const key = `${reason} · ${band} active at start`;
+      diagnostics.failures[key] = (diagnostics.failures[key] || 0) + 1;
+    }
     if (metrics) {
       const failures = metrics.shorts_probe_failures ||= {};
       failures[reason] = (failures[reason] || 0) + 1;
@@ -122,7 +132,13 @@ async function checkIsShort(videoId, metrics = null) {
     }
     return inconclusive(`HTTP ${resp.status}`);
   } catch (err) {
-    return inconclusive(err?.code === "upstreamTimeout" ? "timeout" : "network error");
+    const codes = new Set(["ENOTFOUND", "EAI_AGAIN", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT",
+      "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_SOCKET",
+      "CERT_HAS_EXPIRED", "UNABLE_TO_VERIFY_LEAF_SIGNATURE"]);
+    const code = err?.cause?.code || err?.code;
+    return inconclusive(code === "upstreamTimeout" ? "timeout" : codes.has(code) ? code : "network error");
+  } finally {
+    if (metrics) metrics.shorts_active--;
   }
 }
 

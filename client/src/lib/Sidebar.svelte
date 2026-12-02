@@ -12,7 +12,7 @@
     document.querySelector('[aria-controls="subscription-folders"]')?.focus();
   }
   function escapeSidebar(event) {
-    if ($sidebarOpen && event.key === "Escape" && !event.defaultPrevented) {
+    if ($sidebarOpen && event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog:modal")) {
       event.preventDefault(); closeSidebar();
     }
   }
