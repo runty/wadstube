@@ -31,17 +31,43 @@ module.exports = function libraryRoutes(state) {
     if (req.query.folder && req.query.folder !== "__all__") {
       const folder = resolveFolderRouteId(state.data, req.query.folder);
       channelIds = getChannelsForFolder(state.data, folder.id);
-      if (!channelIds.length) return res.json({ videos: [], hasMore: false });
     }
     const mode = req.query.mode;
     if (!["surf", "recent"].includes(mode)) fail("Choose surf or recent");
-    const since = req.query.since;
-    if (mode === "recent" && (typeof since !== "string" || !Number.isFinite(Date.parse(since)))) fail("A valid since date is required");
-    const options = { channelIds, channelId: req.query.channel, q: typeof req.query.q === "string" ? req.query.q.slice(0, 200) : undefined,
-      favorites: req.query.favorites === "1", view: "unread", createdSince: mode === "recent" ? new Date(since).toISOString() : undefined };
+    let asOf;
+    let publishedSince;
+    let createdSince;
+    if (mode === "recent") {
+      if (req.query.hours !== undefined) {
+        const hours = Number(req.query.hours);
+        if (typeof req.query.hours !== "string" || ![3, 6, 9, 12, 24, 48].includes(hours)) {
+          fail("hours must be 3, 6, 9, 12, 24, or 48");
+        }
+        const end = req.query.asOf === undefined ? Date.now() : Date.parse(req.query.asOf);
+        if (!Number.isFinite(end) || end > Date.now() + 60_000) fail("A valid asOf date is required");
+        asOf = new Date(end).toISOString();
+        publishedSince = new Date(end - hours * 3600_000).toISOString();
+      } else {
+        // Previously loaded clients still use the visit-based cache cutoff.
+        const since = req.query.since;
+        if (typeof since !== "string" || !Number.isFinite(Date.parse(since))) fail("A valid since date is required");
+        createdSince = new Date(since).toISOString();
+      }
+    }
+    if (channelIds && !channelIds.length) return res.json({ videos: [], hasMore: false, asOf });
+    const options = {
+      channelIds,
+      channelId: req.query.channel,
+      q: typeof req.query.q === "string" ? req.query.q.slice(0, 200) : undefined,
+      favorites: req.query.favorites === "1",
+      view: "unread",
+      createdSince,
+      publishedSince,
+      publishedUntil: asOf,
+    };
     if (mode === "recent" && req.query.channel) {
       const videos = db.queryVideos({ ...options, before: req.query.before, beforeId: req.query.before_id, limit: 100 }, { lookAhead: true });
-      res.json({ videos: videos.slice(0, 100), hasMore: videos.length > 100 });
+      res.json({ videos: videos.slice(0, 100), hasMore: videos.length > 100, asOf });
       return;
     }
     const { wheres, params } = db._videoWhere(options, { pagination: false });
@@ -58,7 +84,7 @@ module.exports = function libraryRoutes(state) {
     const selected = rows.slice(0, mode === "surf" ? 5 : 50);
     const byId = new Map(db.queryVideos({ videoIds: selected.map(row => row.video_id), limit: 50 }).map(row => [row.video_id, row]));
     res.json({ videos: selected.map(row => ({ ...byId.get(row.video_id), channel_count: row.channel_count })),
-      hasMore: rows.length > selected.length, after: selected.at(-1)?.channel_id });
+      hasMore: rows.length > selected.length, after: selected.at(-1)?.channel_id, asOf });
   });
   router.get("/queue", (_req, res) => res.json({ videos: queue() }));
   router.post("/queue/:id", (req, res) => {

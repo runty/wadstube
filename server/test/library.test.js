@@ -115,3 +115,31 @@ test("schema-13 upgrade preserves library state and persists diagnostics in repo
   db.finishRefreshRun(run, { checked: 1 }, metrics);
   assert.deepEqual(db.listRefreshRuns()[0].shorts_probe_diagnostics, metrics.shorts_probe_diagnostics);
 });
+
+test("recent hour windows filter publication time with stable inclusive boundaries and scoped expansion", async t => {
+  const { request, db, channels } = await fixture(t);
+  db.db.exec("UPDATE videos SET published = '2000-01-01T00:00:00.000Z'");
+  const end = Date.parse("2026-12-02T00:00:00.000Z");
+  const ages = [0, 3, 6, 9, 12, 24, 48, 49, -1];
+  for (const [i, hours] of ages.entries()) {
+    db.upsertVideos([{ video_id: `window${i}`, channel_id: channels[i], title: `Window ${hours}`,
+      published: new Date(end - hours * 3600000).toISOString(), short_status: "long",
+      created_at: "2000-01-01T00:00:00.000Z" }]);
+  }
+  for (const hours of [3, 6, 9, 12, 24, 48]) {
+    const query = `mode=recent&hours=${hours}&asOf=${new Date(end).toISOString()}`;
+    const result = await request(`/discover?${query}`);
+    assert.deepEqual(result.videos.map(v => v.title).sort(), ages.filter(age => age >= 0 && age <= hours).map(age => `Window ${age}`).sort());
+    assert.equal(result.asOf, new Date(end).toISOString());
+    const scoped = await request(`/discover?${query}&folder=small`);
+    assert.equal(scoped.videos.length, 2);
+    const expanded = await request(`/discover?${query}&channel=${channels[0]}`);
+    assert.equal(expanded.videos.length, 1);
+    assert.equal(expanded.asOf, result.asOf);
+  }
+  assert.equal((await request("/discover?mode=recent&hours=5")).status, 400);
+  assert.equal((await request("/discover?mode=recent&hours=24&asOf=bad")).status, 400);
+  assert.equal((await request("/discover?mode=recent&hours=24&asOf=2100-01-01")).status, 400);
+  const fresh = await request("/discover?mode=recent&hours=24");
+  assert(Number.isFinite(Date.parse(fresh.asOf)));
+});

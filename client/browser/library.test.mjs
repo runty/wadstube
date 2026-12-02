@@ -14,6 +14,7 @@ test("discovery and synced queue work through production controls on desktop and
     const context = await browser.newContext({ viewport: { width, height: 900 } });
     const page = await context.newPage();
     page.setDefaultTimeout(10000);
+    const discoveryQueries = [];
     const errors = []; page.on("pageerror", err => errors.push(err.message));
     let queued = []; let saved = 42; const progress = [];
     const video = { video_id: "aaaaaaaaaaa", title: "Queued fixture", channel: "Fixture channel", channel_id: "UCaaaaaaaaaaaaaaaaaaaaaa", published: "2026-12-01", url: "https://www.youtube.com/watch?v=aaaaaaaaaaa", thumbnail: "/wads.png", channel_count: 2, available: true };
@@ -31,8 +32,10 @@ test("discovery and synced queue work through production controls on desktop and
       let data = {};
       if (url.pathname === "/api/folders") data = [];
       if (url.pathname === "/api/videos") data = { videos: [video], hasMore: false };
-      if (url.pathname === "/api/library/visit") data = { since: "2026-01-01", firstVisit: false };
-      if (url.pathname === "/api/library/discover") data = { videos: [video], hasMore: false };
+      if (url.pathname === "/api/library/discover") {
+        discoveryQueries.push(Object.fromEntries(url.searchParams));
+        data = { videos: [video], hasMore: false, asOf: "2026-12-02T00:00:00.000Z" };
+      }
       if (url.pathname === "/api/library/queue/aaaaaaaaaaa" && method === "POST") queued = [video];
       if (url.pathname.startsWith("/api/library/queue")) data = { videos: queued.map(v => ({ ...v, position_seconds: saved })) };
       if (url.pathname.endsWith("/play")) data = { token: "session", video, position: saved };
@@ -48,9 +51,23 @@ test("discovery and synced queue work through production controls on desktop and
     assert.deepEqual((await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze()).violations.map(v => v.id), []);
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
-    await page.getByRole("button", { name: "Since my last visit", exact: true }).click();
-    dialog = page.getByRole("dialog", { name: "Since my last visit", exact: true });
-    await dialog.getByRole("button", { name: "+1 more from Fixture channel" }).click();
+    await page.getByRole("button", { name: "Recent arrivals", exact: true }).click();
+    dialog = page.getByRole("dialog", { name: "Recent arrivals", exact: true });
+    const period = dialog.getByRole("combobox", { name: "Published in" });
+    await period.waitFor();
+    assert.equal(await period.inputValue(), "24");
+    assert.deepEqual(await period.locator("option").evaluateAll(options => options.map(option => option.value)), ["3", "6", "9", "12", "24", "48"]);
+    for (const hours of ["3", "6", "9", "12", "24", "48"]) {
+      await period.selectOption(hours);
+      await dialog.getByRole("button", { name: "+1 more from Fixture channel" }).waitFor();
+      assert.equal(discoveryQueries.at(-1).hours, hours);
+    }
+    await Promise.all([
+      page.waitForResponse(response => response.url().includes("/api/library/discover") && response.url().includes("channel=UC")),
+      dialog.getByRole("button", { name: "+1 more from Fixture channel" }).click(),
+    ]);
+    assert.equal(discoveryQueries.at(-1).hours, "48");
+    assert.equal(discoveryQueries.at(-1).asOf, "2026-12-02T00:00:00.000Z");
     await dialog.getByText("Queued fixture", { exact: true }).waitFor();
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });

@@ -755,7 +755,7 @@ class Db {
   // for the next page — both needed so ties on `published` don't skip
   // rows), and a hard limit.
   _videoWhere({ channelIds, channelId, q, before, beforeId, beforeFavorite,
-    beforeReturning, view, favorites, sort, videoIds, createdSince } = {}, { pagination = true } = {}) {
+    beforeReturning, view, favorites, sort, videoIds, createdSince, publishedSince, publishedUntil } = {}, { pagination = true } = {}) {
     const wheres = ["v.short_status = 'long'"];
     const params = [];
 
@@ -766,6 +766,10 @@ class Db {
     if (Array.isArray(videoIds)) {
       wheres.push(videoIds.length ? `v.video_id IN (${videoIds.map(() => "?").join(",")})` : "0");
       params.push(...videoIds);
+    }
+    if (publishedSince) {
+      wheres.push("julianday(v.published) >= julianday(?) AND julianday(v.published) <= julianday(?)");
+      params.push(publishedSince, publishedUntil);
     }
     if (createdSince) {
       wheres.push("v.created_at > ?");

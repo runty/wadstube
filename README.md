@@ -23,13 +23,13 @@ maintainer's Shrimp instance is packaged natively by NixOS.
 
 ## Library discovery and playback
 
-The feed toolbar offers **Channel Surf**, **Since my last visit**, and **Your queue**.
+The feed toolbar offers **Channel Surf**, **Recent arrivals**, and **Your queue**.
 Channel Surf deals up to five unwatched confirmed long-form videos from distinct
 channels in the captured folder, channel, search and favorites selection.
-Since my last visit groups unwatched arrivals by channel, with expandable videos
-and more-channel pagination. Its shared baseline advances when the app opens.
-The first visit establishes the baseline. Arrivals use the video's first cache
-observation date.
+Recent arrivals groups unwatched videos by channel with expandable videos and
+more-channel pagination. Choose the last 3, 6, 9, 12, 24, or 48 hours, based on
+publication time. The default is 24 hours. The cutoff stays fixed while loading
+more channels or expanding a channel within the selected window.
 
 Use **Add to queue** on a card to save a video on the server. The queue is shared
 across devices and supports move-first, removal, and optional embedded YouTube

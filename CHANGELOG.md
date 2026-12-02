@@ -100,3 +100,8 @@
 - Queue positions survive metadata expiry. Expired or hidden videos are unavailable for playback until visible metadata returns. Explicit channel deletion removes its playback state.
 - Added Shorts transport error codes, peak concurrent checks, and attempt/failure counts by concurrency at probe start. These reports are collected during manual refreshes.
 - Schema 14 adds playback state and probe diagnostics. A verified matching schema-13 backup is required before production activation. Code rollback requires restoring the matching pair.
+
+## Recent arrivals time windows
+
+- Replaced Since my last visit with Recent arrivals and 3, 6, 9, 12, 24, and 48 hour choices. The default is 24 hours, using publication time.
+- Group expansion and channel pagination retain the selected time window. Opening the app no longer advances the visit baseline.

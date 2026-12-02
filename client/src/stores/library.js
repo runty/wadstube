@@ -8,10 +8,6 @@ export async function libraryRequest(path, method = "GET", body) {
   if (!response.ok) throw Object.assign(new Error(result.error || "Library request failed"), { status: response.status });
   return result;
 }
-let visit;
-export function startVisit() {
-  return visit ||= libraryRequest("/visit", "POST").catch(err => { visit = null; throw err; });
-}
 export async function addToQueue(videoId) {
   return libraryRequest(`/queue/${encodeURIComponent(videoId)}`, "POST");
 }

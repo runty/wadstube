@@ -152,7 +152,7 @@
 <div class="grid-wrapper">
   <nav class="library-actions" aria-label="Explore your library">
     <button on:click={() => discover("surf")}>Channel Surf</button>
-    <button on:click={() => discover("recent")}>Since my last visit</button>
+    <button on:click={() => discover("recent")}>Recent arrivals</button>
     <button on:click={() => queueOpen.set(true)}>Your queue</button>
   </nav>
   {#if discovery}<Discovery mode={discovery} scope={discoveryScope} onClose={() => discovery = null} />{/if}
