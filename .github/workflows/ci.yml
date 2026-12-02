@@ -18,7 +18,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '22'
+          node-version: '26'
           cache: npm
           cache-dependency-path: |
             server/package-lock.json
@@ -40,3 +40,35 @@ jobs:
           npm exec -- playwright install --with-deps chromium --no-shell
           export BROWSER_EXECUTABLE="$(node -p 'require("playwright").chromium.executablePath()')"
           npm run test:browser
+  container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build production image
+        run: docker build --tag wadstube-ci .
+      - name: Verify SQLite backup and restore inside the image
+        run: |
+          docker run --rm --network none --memory 512m wadstube-ci node --test \
+            --test-concurrency=1 --test-name-pattern 'restore|full TAR export|nightly backup' \
+            server/test/core.test.js server/test/remediation.test.js \
+            server/test/phase4.test.js server/test/review-fixes.test.js
+      - name: Start the packaged server with disposable data
+        run: |
+          docker run --rm -i --network none --memory 512m --tmpfs /app/data wadstube-ci sh -eu <<'SH'
+          node server/index.js &
+          pid=$!
+          trap 'kill "$pid"; wait "$pid"' EXIT
+          for attempt in $(seq 1 30); do
+            kill -0 "$pid"
+            if wget -qO /tmp/wadstube-status.json http://127.0.0.1:3000/api/status/system; then
+              break
+            fi
+            sleep 1
+          done
+          node -e 'require("node:assert/strict").equal(require("/tmp/wadstube-status.json").ok, true)'
+          wget -qO /tmp/wadstube.tar http://127.0.0.1:3000/api/full-backup
+          node server/scripts/verify-full-backup.js /tmp/wadstube.tar --extract /tmp/wadstube-verified
+          SH
